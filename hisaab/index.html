@@ -1,0 +1,769 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1d6a4e">
+<link rel="apple-touch-icon" href="icon-192.png">
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');</script>
+<base target="_top">
+<title>Hisaab</title>
+<style>
+:root{--bg:#f4f1ea;--card:#fff;--ink:#1c2220;--muted:#646b66;--line:#e2dccf;--brand:#1d6a4e;--brand2:#e6f2ec;--red:#b0281f;--red2:#fbe8e5;--amber:#7f5300;--amber2:#fff3d6}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Devanagari",sans-serif;-webkit-text-size-adjust:100%}
+button{font:inherit;cursor:pointer;color:inherit} /* iPhone Safari paints unstyled button text blue */
+header{position:sticky;top:0;z-index:5;background:var(--brand);color:#fff;display:flex;align-items:center;gap:8px;padding:10px 12px}
+header h1{font-size:21px;margin:0;flex:1}
+header .dd-b{height:36px;font-size:16px;border:0;border-radius:8px;padding:0 10px;max-width:40vw}
+header .dd-m{left:auto;min-width:200px}
+header .ic{background:rgba(255,255,255,.15);border:0;color:#fff;border-radius:8px;width:40px;height:36px;font-size:20px}
+header .lang{background:#fff;color:var(--brand);border:0;border-radius:8px;height:36px;padding:0 10px;font-size:15px;font-weight:700}
+main{padding:12px 12px 150px;max-width:640px;margin:0 auto}
+/* fixed, so the page never jumps under a finger when it appears */
+#q{position:fixed;left:0;right:0;bottom:calc(58px + env(safe-area-inset-bottom));z-index:6;max-width:640px;margin:0 auto;padding:0 12px}
+.queue{background:var(--amber2);color:var(--amber);border:1px solid #e8c77a;border-radius:10px;padding:10px 12px;font-size:15px}
+.queue button{border:0;border-radius:8px;background:var(--brand);color:#fff;padding:6px 10px;margin-left:6px;font-size:15px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;border-top:1px solid var(--line);z-index:5;padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;border:0;background:none;padding:12px 2px 14px;font-size:15px;color:var(--muted)}
+nav button.on{color:var(--brand);font-weight:700;box-shadow:inset 0 3px 0 var(--brand)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:0 0 12px}
+.card h2{font-size:18px;margin:0 0 8px}
+.row{display:flex;align-items:center;gap:8px}
+.sp{flex:1;min-width:0}
+.muted{color:var(--muted);font-size:14px}
+.big{font-size:21px;font-weight:700}
+.btn{display:block;width:100%;border:0;border-radius:12px;background:var(--brand);color:#fff;font-size:18px;font-weight:600;padding:14px;margin-top:10px}
+.btn.alt{background:var(--brand2);color:var(--brand)}
+.btn[disabled]{background:#a9bdb3}
+.chips{display:flex;gap:8px;overflow-x:auto;margin:0 0 12px;padding-bottom:2px}
+.chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:9px 16px;font-size:16px;white-space:nowrap}
+.chip.on{background:var(--brand);color:#fff;border-color:var(--brand)}
+input{font:inherit;font-size:18px;padding:10px;border:1px solid #cbc3b2;border-radius:10px;width:100%;min-width:0;height:48px;background:#fff;color:var(--ink)}
+/* The app's own month dropdown and date box: the phone's grey pickers looked foreign (his iPhone screenshots, 2026-12-05) */
+.dd{position:relative}
+.dd-b{display:flex;align-items:center;gap:10px;width:100%;height:48px;padding:0 14px;border:1px solid #cbc3b2;border-radius:10px;background:#fff;color:var(--ink);font-size:18px;text-align:left}
+.dd-b span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dd-b i{flex:none;width:8px;height:8px;border:solid var(--brand);border-width:0 2px 2px 0;transform:rotate(45deg);margin-top:-4px}
+.dd.open .dd-b{border-color:var(--brand);box-shadow:0 0 0 1px var(--brand)}
+.dd.open .dd-b i{transform:rotate(225deg);margin-top:4px}
+.dd-m{display:none;position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:20;background:#fff;color:var(--ink);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 28px rgba(28,34,32,.18);padding:6px;max-height:55vh;overflow-y:auto}
+.dd.open .dd-m{display:block}
+.dd-o{display:flex;align-items:center;width:100%;border:0;background:none;border-radius:8px;padding:12px;font-size:17px;text-align:left;white-space:nowrap}
+.dd-o.on{background:var(--brand2);color:var(--brand);font-weight:700}
+.dd-o.on::after{content:'✓';margin-left:auto;padding-left:12px}
+.dd-m{scroll-margin:72px 0 96px}
+.dp .dd-m{min-width:300px;max-height:none;padding:10px}
+.dp-h{display:flex;align-items:center;gap:8px;margin:0 0 6px}
+.dp-h b{flex:1;text-align:center;font-size:17px}
+.dp-nav{width:40px;height:40px;border:0;border-radius:10px;background:var(--brand2);color:var(--brand);font-size:26px;line-height:1;padding:0}
+.dp-nav[disabled]{opacity:.35}
+.dp-g{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;text-align:center}
+.dp-w{font-size:12px;color:var(--muted);padding:4px 0}
+.dp-d{width:38px;height:38px;justify-self:center;border:0;border-radius:999px;background:none;font-size:16px;padding:0}
+.dp-d.now{box-shadow:inset 0 0 0 1.5px var(--brand)}
+.dp-d.on{background:var(--brand);color:#fff;font-weight:700}
+.dp-d[disabled]{color:#c9ccc9}
+input:focus{outline:2px solid var(--brand);border-color:var(--brand)}
+.step{display:flex;align-items:center;gap:6px}
+.step button{width:48px;height:48px;border-radius:12px;border:1px solid var(--line);background:var(--brand2);font-size:26px;line-height:1;color:var(--brand)}
+.step input{width:84px;text-align:center}
+.item{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+.item:last-child{border:0}
+.room{padding:10px 0;border-bottom:1px solid var(--line)}
+.room:last-child{border:0}
+.tap{cursor:pointer}
+.pill{font-size:14px;padding:3px 10px;border-radius:999px;white-space:nowrap}
+.pill.due{background:var(--red2);color:var(--red)}
+.pill.ok{background:var(--brand2);color:var(--brand)}
+.pill.adv{background:var(--amber2);color:var(--amber)}
+.warn{background:var(--amber2);color:var(--amber);font-size:15px;border-radius:8px;padding:8px 10px;margin-top:8px}
+.err{background:var(--red2);color:var(--red);font-size:15px;border-radius:8px;padding:8px 10px;margin-top:6px}
+.err button,.warn button{border:0;border-radius:8px;background:var(--brand);color:#fff;padding:6px 10px;margin-left:6px;font-size:15px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{padding:7px 4px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{color:var(--muted);font-weight:600;font-size:13px}
+th:first-child,td:first-child{text-align:left;white-space:normal}
+tr.tot td{font-weight:700;border-top:2px solid var(--line)}
+.bar{height:8px;background:var(--red2);border-radius:99px;overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;background:var(--brand)}
+.toast{position:fixed;left:50%;bottom:140px;transform:translateX(-50%);background:#1c2220;color:#fff;padding:10px 16px;border-radius:10px;font-size:16px;z-index:9;max-width:90vw}
+#busy{bottom:auto;top:66px;font-size:14px;padding:6px 12px}
+.seg{display:flex;gap:8px;margin-top:6px}
+.seg button{flex:1;padding:12px;border-radius:10px;border:1px solid var(--line);background:#fff;font-size:17px}
+.seg button.on{background:var(--brand);color:#fff;border-color:var(--brand)}
+.panel{background:#faf8f3;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:8px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.grid2>*{min-width:0}
+label.l{display:block;font-size:14px;color:var(--muted);margin:8px 0 4px}
+.sticky{position:sticky;bottom:64px;z-index:4}
+.link{background:none;border:0;color:var(--brand);text-decoration:underline;padding:6px 0;font-size:15px}
+</style>
+</head>
+<body>
+<header><h1 id="title">हिसाब</h1><button class="lang" id="lang" onclick="setLang()">English</button><div id="month"></div><button class="ic" id="rl" onclick="reload()">↻</button></header>
+<div id="q"></div>
+<main id="app"><div class="card" id="wait">लोड हो रहा है…</div></main>
+<nav id="nav"></nav>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+var HM = ['जनवरी','फ़रवरी','मार्च','अप्रैल','मई','जून','जुलाई','अगस्त','सितंबर','अक्टूबर','नवंबर','दिसंबर'];
+var EM = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+var IT = [
+  {k:'doodh', n:'दूध', e:'Milk', u:'लीटर', ue:'L', s:0.5},
+  {k:'paneer', n:'पनीर', e:'Paneer', u:'किलो', ue:'kg', s:0.25},
+  {k:'bread', n:'ब्रेड', e:'Bread', u:'पैकेट', ue:'pkt', s:1},
+  {k:'dahi', n:'दही', e:'Curd', u:'किलो', ue:'kg', s:0.5}
+];
+// Readings come from the WhatsApp photo (Claude enters them); the meter tab shows only on a link with m=1.
+var NAV = [['home','होम','Home'],['dairy','डेयरी','Dairy'],['rent','किराया','Rent'],['pdf','PDF','PDF']], ADMIN = false;
+var S = {key:'', d:null, tab:'home', b:'M', open:null, del:null, mode:'Cash', edits:{}, dairyDate:'', dm:'', pm:'', editRoom:false, lang:'hi', off:false, stale:false};
+try{ if(localStorage.getItem('hisaab-lang')==='en') S.lang='en'; }catch(e){}
+
+function L(h,e){return S.lang==='en'?e:h;}
+function $(id){return document.getElementById(id);}
+function esc(s){return String(s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function nm(v){var n=Number(v);return v===''||v===null||v===undefined||isNaN(n)?0:n;}
+function has(v){return v!==''&&v!==null&&v!==undefined;}
+function rs(n){return '₹'+Math.round(nm(n)).toLocaleString('en-IN');}
+function qty(n){return String(Math.round(nm(n)*100)/100);}
+function mlabel(m){var p=m.split('-');return L(HM,EM)[+p[1]-1]+' '+p[0];}
+function iname(it){return L(it.n,it.e);}
+function iunit(it){return L(it.u,it.ue);}
+function bname(b){var x=S.d.buildings.filter(function(y){return y[0]===b;})[0];return x?x[1]:b;}
+function bills(b){return S.d.bills.filter(function(x){return x.b===b;});}
+function latest(){return S.d.months[S.d.months.length-1];}
+// The month dropdown, newest first; fn names the function that takes the picked month (taps are handled at the bottom).
+function monthBox(list,sel,fn){
+  return '<div class="dd" data-fn="'+fn+'"><button type="button" class="dd-b" aria-haspopup="listbox" aria-expanded="false"><span>'+mlabel(sel)+'</span><i></i></button>'+
+    '<div class="dd-m" role="listbox">'+list.slice().reverse().map(function(m){
+      return '<button type="button" class="dd-o'+(m===sel?' on':'')+'" role="option" aria-selected="'+(m===sel)+'" data-m="'+m+'">'+mlabel(m)+'</button>';}).join('')+'</div></div>';
+}
+function ddShow(dd,on){
+  dd.classList.toggle('open',on); dd.querySelector('.dd-b').setAttribute('aria-expanded',String(on));
+  if(!on) return;
+  // A calendar in a right-hand box would run off the screen: pull it left; then bring the whole list into view.
+  var m=dd.querySelector('.dd-m'); m.style.left='';
+  var over=m.getBoundingClientRect().right-document.documentElement.clientWidth+8; if(over>0) m.style.left=-over+'px';
+  if(m.scrollIntoView) m.scrollIntoView({block:'nearest'});
+}
+function dlabel(v){var i=+v.slice(5,7)-1;return (+v.slice(8))+' '+L(HM[i],EM[i].slice(0,3))+(v.slice(0,4)===S.d.today.slice(0,4)?'':' '+v.slice(0,4));} // the year only when it is not this one, so "5 दिसंबर" fits half a row
+// The date box: the hidden input keeps the value for the save code; calDraw draws a month when it opens.
+function dateBox(id,v,min,max,fn){
+  return '<div class="dd dp" data-min="'+min+'" data-max="'+max+'"'+(fn?' data-fn="'+fn+'"':'')+'><button type="button" class="dd-b" aria-haspopup="dialog" aria-expanded="false"><span>'+dlabel(v)+'</span><i></i></button>'+
+    '<input type="hidden"'+(id?' id="'+id+'"':'')+' value="'+v+'"><div class="dd-m"></div></div>';
+}
+var HW=['सो','मं','बु','गु','शु','श','र'], EW=['Mo','Tu','We','Th','Fr','Sa','Su'];
+function calDraw(dd,v){
+  var min=dd.dataset.min, max=dd.dataset.max, sel=dd.querySelector('input').value;
+  v=v<min.slice(0,7)?min.slice(0,7):v>max.slice(0,7)?max.slice(0,7):v; dd.dataset.view=v;
+  var y=+v.slice(0,4), mo=+v.slice(5,7), lead=(new Date(y,mo-1,1).getDay()+6)%7, n=new Date(y,mo,0).getDate(); // weeks start on Monday
+  var h='<div class="dp-h"><button type="button" class="dp-nav" data-step="-1" aria-label="'+L('पिछला महीना','Previous month')+'"'+(v<=min.slice(0,7)?' disabled':'')+'>‹</button><b>'+mlabel(v)+'</b>'+
+    '<button type="button" class="dp-nav" data-step="1" aria-label="'+L('अगला महीना','Next month')+'"'+(v>=max.slice(0,7)?' disabled':'')+'>›</button></div><div class="dp-g">'+
+    L(HW,EW).map(function(w){return '<span class="dp-w">'+w+'</span>';}).join('')+new Array(lead+1).join('<span></span>');
+  for(var k=1;k<=n;k++){var ds=v+'-'+(k<10?'0':'')+k;
+    h+='<button type="button" class="dp-d'+(ds===sel?' on':'')+(ds===S.d.today?' now':'')+'" data-d="'+ds+'"'+(ds<min||ds>max?' disabled':'')+'>'+k+'</button>';}
+  // Rent's first days of Dec 2026 sit before the cutoff: say why they are grey.
+  var early=min.slice(0,7)===v&&min.slice(8)>'01'?'<p class="muted" style="margin:8px 4px 0">'+L(dlabel(min)+' से पहले का पैसा पुराने बकाये (O.B.) में है','Money before '+dlabel(min)+' is already in the O.B.')+'</p>':'';
+  dd.querySelector('.dd-m').innerHTML=h+'</div>'+early;
+}
+function pickRateDate(v){S.rateDate=v;S.dm=v.slice(0,7);render();}
+function addM(m,k){var n=+m.slice(0,4)*12+(+m.slice(5,7)-1)+k,mo=n%12+1;return Math.floor(n/12)+'-'+(mo<10?'0':'')+mo;}
+function lastDay(m){return m+'-'+new Date(Date.UTC(+m.slice(0,4),+m.slice(5,7),0)).getUTCDate();}
+function modeText(m){return m==='Online'?L('ऑनलाइन','Online'):L('कैश','Cash');}
+function tot(list){ // rooms with unknown parts stay out of total and due; money received always counts
+  var t={due:0,got:0,owed:0,miss:0,cash:0,online:0};
+  list.forEach(function(x){t.got+=x.paid;t.cash+=nm(x.cash);t.online+=nm(x.online);if(has(x.total)){t.due+=x.total;t.owed+=Math.max(0,x.balance);}else t.miss++;});
+  return t;
+}
+function split(t){return '<div class="muted">'+L('कैश ','Cash ')+rs(t.cash)+' · '+L('ऑनलाइन ','Online ')+rs(t.online)+'</div>';}
+function toast(t){[].forEach.call(document.querySelectorAll('.toast:not(#busy)'),function(o){o.parentNode.removeChild(o);});var e=document.createElement('div');e.className='toast';e.textContent=t;document.body.appendChild(e);setTimeout(function(){e.parentNode&&e.parentNode.removeChild(e);},2600);}
+function rid(){return (Date.now().toString(36)+Math.random().toString(36).slice(2,8)).slice(0,16);}
+function busy(on){var e=$('busy');if(on&&!e){e=document.createElement('div');e.id='busy';e.className='toast';e.textContent=L('सेव हो रहा है…','Saving…');document.body.appendChild(e);}if(!on&&e)e.parentNode.removeChild(e);}
+
+function setLang(){
+  S.lang=S.lang==='en'?'hi':'en';
+  try{localStorage.setItem('hisaab-lang',S.lang);}catch(e){}
+  heading(); if(S.d) render();
+}
+function heading(){
+  document.documentElement.lang=S.lang;
+  $('title').textContent=L('हिसाब','Hisaab');
+  $('lang').textContent=L('English','हिंदी');
+  $('rl').setAttribute('aria-label',L('ताज़ा करें','Refresh'));
+  if($('wait')) $('wait').textContent=L('लोड हो रहा है…','Loading…');
+}
+
+// ---------- saving ----------
+// Every change waits in BOX, kept in this phone's storage, until the server confirms it: no internet or
+// a closed app loses nothing, and BOX is sent again by itself. Each change is safe to send twice.
+// ponytail: one BOX per phone; two tabs of the app open at once could overwrite each other's waiting list.
+var BOX=[], FL=null, WAIT={};
+try{ BOX=JSON.parse(localStorage.getItem('hisaab-out')||'[]'); }catch(e){}
+function keep(){ try{localStorage.setItem('hisaab-out',JSON.stringify(BOX));}catch(e){} queue(); }
+// Inside Apps Script the page talks through google.script.run. The same file also runs as a plain web page
+// (build.py fills EXEC): then it posts to the web app without Google cookies, because Chrome on Android
+// signed in to Google gets Google's "unable to open the file" page on the web app (Google issue 577165365).
+var EXEC='https://script.google.com/macros/s/AKfycbyXrxCMnw6AipWncgpwNejRJGFzR4LQQLFkWi-fxvC5W5fkJuN0lc01OqA1m-8eQ4Jn/exec';
+function run(action,data){
+  return new Promise(function(ok,fail){
+    var got=function(r){
+      if(!r) return fail(new Error('empty reply'));
+      if(r.error){var e=new Error(r.error);e.bad=!!r.bad;return fail(e);}
+      ok(r);
+    };
+    if(window.google&&google.script) return google.script.run.withSuccessHandler(got).withFailureHandler(fail).call(S.key,action,data||{});
+    fetch(EXEC,{method:'POST',credentials:'omit',body:JSON.stringify({k:S.key,action:action,data:data||{}})})
+      .then(function(x){return x.json();}).then(got,fail);
+  });
+}
+function save(action,data,msg,then){
+  if(!data.month) data.month=S.d.month;
+  var op={id:rid(),action:action,data:data,msg:msg||''};
+  BOX.push(op); if(then) WAIT[op.id]=then;
+  keep(); flush();
+}
+function drop(id){BOX=BOX.filter(function(o){return o.id!==id;});keep();}
+function flush(){
+  if(FL||!BOX.length||!S.key||!S.d) return;
+  var op=BOX[0]; FL=op.id; busy(true);
+  run(op.action,op.data).then(function(r){
+    FL=null; S.off=false; drop(op.id);
+    // A save for another month, or a month that began while the page was open: fetch again once the box is empty.
+    if(r.month===S.d.month&&r.months.length===S.d.months.length) S.d=r; else S.stale=true;
+    if(op.msg) toast(r.dup?L('यह पहले ही सेव था ✓','This was already saved ✓'):op.msg);
+    var w=WAIT[op.id]; delete WAIT[op.id];
+    if(w) w(r); else if(idle()) render(); else part();
+    next();
+  },function(e){
+    FL=null;
+    if(e.bad){ // a value that can never be saved: say so and drop it
+      drop(op.id); toast(L('सेव नहीं हुआ: ','Not saved: ')+e.message);
+      var w=WAIT[op.id]; delete WAIT[op.id]; if(w) w(null);
+      render(); next();
+    } else { // no internet or Google busy: it stays on the phone and goes again
+      S.off=true; busy(false); queue(); clearTimeout(S.retry); S.retry=setTimeout(flush,20000);
+    }
+  });
+}
+function next(){
+  if(BOX.length) return flush();
+  busy(false);
+  if(S.stale){S.stale=false;load(cur());}
+}
+function cur(){return S.d.month===latest()?'':S.d.month;} // on the newest month, follow a month that has just begun
+function queue(){
+  var n=BOX.length;
+  $('q').innerHTML=n&&S.off?'<div class="queue">'+L(n+' एंट्री इसी फ़ोन में रखी हैं, इंटरनेट मिलते ही अपने-आप सेव होंगी।',
+    n+(n>1?' entries are':' entry is')+' kept on this phone and will save by itself when the internet works.')+
+    '<button onclick="flush()">'+L('अभी भेजें','Send now')+'</button></div>':'';
+}
+function waiting(action,test){
+  var w=BOX.some(function(o){return o.action===action&&test(o.data);});
+  if(w) toast(L('यह पहले से सेव होने की कतार में है','This is already waiting to save'));
+  return w;
+}
+var CHECK={'new reading':['नई रीडिंग','new reading'],'old reading':['पुरानी रीडिंग','old reading'],'O.B.':['पिछला बाकी','O.B.'],'rent':['किराया','rent'],'new < old':['नई रीडिंग पुरानी से कम','new reading below old']};
+function checkText(c){return c.split(', ').map(function(k){return CHECK[k]?L(CHECK[k][0],CHECK[k][1]):esc(k);}).join(', ');}
+function pending(){return Object.keys(S.edits).length;}
+function load(month){
+  return run('load',{month:month||''}).then(function(r){S.d=r;render();flush();return true;},function(e){
+    if(S.d){toast(L('ताज़ा नहीं हुआ: ','Could not refresh: ')+e.message);render();return;}
+    var bad=e.message==='link';
+    $('app').innerHTML='<div class="card"><h2>'+(bad?L('यह लिंक सही नहीं है','This link is not right'):L('खुल नहीं पाया','Could not open'))+'</h2><p class="muted">'+
+      (bad?L('जो लिंक मिला था वही पूरा खोलें।','Open the full link you were sent.'):esc(e.message))+'</p>'+
+      // An app added to an iPhone's Home Screen keeps its own storage, so it can start without the key.
+      (bad?'<input id="paste" inputmode="url" placeholder="'+L('WhatsApp पर आया पूरा लिंक यहाँ चिपकाएँ','Paste the full link you got on WhatsApp')+'"><button class="btn alt" onclick="useLink()">'+L('लिंक खोलें','Open link')+'</button>':'')+
+      '<button class="btn" onclick="load()">'+L('दोबारा कोशिश करें','Try again')+'</button></div>';
+  });
+}
+function useLink(){
+  var m=/[#&]k=([^&\s]+)/.exec($('paste').value);
+  if(!m) return toast(L('इसमें पूरा लिंक नहीं है','That is not the full link'));
+  try{localStorage.setItem('hisaab-k',m[1]);}catch(e){}
+  S.key=m[1]; load();
+}
+function reload(){ var had=!!S.d; load(had?cur():'').then(function(ok){if(ok&&had)toast(L('ताज़ा ✓','Refreshed ✓'));}); }
+
+function render(){
+  var d=S.d;
+  // The header box picks the month the tab shows: Dairy its dairy months, the rest the rent months; the PDF cards have their own.
+  $('month').innerHTML=S.tab==='dairy'?monthBox(d.ledger.map(function(x){return x.month;}),dm(),'pickMonth'):monthBox(d.months,d.month,'pickRent');
+  $('month').style.display=S.tab==='pdf'?'none':'';
+  $('nav').innerHTML=NAV.map(function(t){return '<button class="'+(S.tab===t[0]?'on':'')+'" onclick="go(\''+t[0]+'\')">'+L(t[1],t[2])+'</button>';}).join('');
+  $('app').innerHTML=VIEWS[S.tab]();
+  queue();
+}
+// After a save in the background: redraw only the numbers, never a box someone is typing in.
+function part(){ if(S.tab==='dairy'&&$('dtab')){$('dtab').innerHTML=dairyTable(dm());$('dacc').innerHTML=accountTable(dm());} }
+function go(t,b){if(S.tab==='meter'&&t!=='meter'&&pending()){toast(L('पहले रीडिंग सेव करें (नीचे हरा बटन)','Save the readings first (green button below)'));return;}S.tab=t;if(b)S.b=b;S.open=null;S.del=null;S.editRoom=false;render();window.scrollTo(0,0);}
+function chips(){
+  return '<div class="chips">'+S.d.buildings.filter(function(b){return bills(b[0]).length;}).map(function(b){
+    var p=Object.keys(S.edits).some(function(k){return k.indexOf(b[0]+'|')===0;});
+    return '<button class="chip'+(S.b===b[0]?' on':'')+'" onclick="S.b=\''+b[0]+'\';S.open=null;S.del=null;render()">'+esc(b[1])+(p?' •':'')+'</button>';}).join('')+'</div>';
+}
+
+// ---------- home ----------
+// The rates on a day, as the server prices it (rateFor_): rows in date order, a blank keeps the earlier rate.
+function rateOn(list,day){
+  var r={bijli:10,doodh:0,paneer:0,bread:0,dahi:0};
+  list.filter(function(x){return x.from<=day;}).sort(function(a,b){return a.from<b.from?-1:a.from>b.from?1:0;})
+    .forEach(function(x){for(var k in r) if(x[k]!==null&&x[k]!==undefined) r[k]=x[k];});
+  return r;
+}
+function itemOf(k){return IT.filter(function(it){return it.k===k;})[0];}
+// An item bought at two rates in one month gets a line per rate, with its days.
+function twoRates(g,l){return !!l.from&&g.lines.filter(function(x){return x.item===l.item;}).length>1;}
+function runDays(l){return (l.from===l.to?'':(+l.from.slice(8))+'–')+dlabel(l.to);}
+function ledgerOf(m){return S.d.ledger.filter(function(x){return x.month===m;})[0];}
+function balText(c){return c<0?L('डेयरी को देना है','To pay the dairy'):L('डेयरी के पास जमा','Left with the dairy');}
+function vHome(){
+  var d=S.d, h='', tm=d.today.slice(0,7), g=ledgerOf(tm), pg=ledgerOf(addM(tm,-1));
+  if(g) h+='<div class="card"><h2>'+L('डेयरी','Dairy')+(tm===d.month?'':': '+mlabel(tm))+'</h2><div class="grid2">'+IT.map(function(it){
+      return '<div><div class="muted">'+iname(it)+'</div><div class="big">'+qty(g.qty[it.k])+' <span class="muted">'+iunit(it)+'</span></div></div>';}).join('')+'</div>'+
+    '<div class="row" style="margin-top:10px"><div class="sp muted">'+L(g.days+' दिन लिखे',g.days+' days written')+'</div><div class="big">'+rs(g.bill)+'</div></div>'+
+    '<div class="row"><div class="sp muted">'+L('इस महीने डेयरी को दिए','Given to the dairy this month')+'</div><div class="big">'+rs(g.paid)+'</div></div>'+
+    '<div class="row"><div class="sp muted">'+balText(g.close)+'</div><div class="big" style="color:'+(g.close<0?'var(--red)':'var(--brand)')+'">'+rs(Math.abs(g.close))+'</div></div>'+
+    (IT.every(function(it){return !nm(g.rate[it.k]);})?'<div class="warn">'+L('रेट नहीं डाले हैं, इसलिए रुपये ₹0 दिख रहे हैं। डेयरी में नीचे रेट भरें।','No rates yet, so amounts show ₹0. Fill the rates at the bottom of Dairy.')+'</div>':'')+
+    (pg&&pg.days?'<p class="muted" style="margin:8px 0 0">'+L('पिछला महीना','Last month')+' ('+mlabel(pg.month)+'): '+rs(pg.bill)+'</p>':'')+
+    '<button class="btn" onclick="S.dm=\'\';S.dairyDate=\'\';go(\'dairy\')">'+L('आज की डेयरी लिखें','Write today\'s dairy')+'</button></div>';
+  var got=0,owed=0,all={cash:0,online:0},rows='';
+  d.buildings.forEach(function(b){
+    var list=bills(b[0]); if(!list.length) return;
+    var bt=tot(list); got+=bt.got; owed+=bt.owed; all.cash+=bt.cash; all.online+=bt.online;
+    var pct=bt.due>0?Math.max(0,Math.min(100,Math.round((bt.due-bt.owed)*100/bt.due))):0;
+    rows+='<div class="room tap" onclick="go(\'rent\',\''+b[0]+'\')"><div class="row"><b class="sp">'+esc(b[1])+'</b><span class="muted">'+L('मिला ','Received ')+rs(bt.got)+' · '+L('बाकी ','Due ')+(bt.miss===list.length?'?':rs(bt.owed))+'</span></div>'+
+      (bt.got?split(bt):'')+'<div class="bar"><i style="width:'+pct+'%"></i></div>'+(bt.miss?'<div class="muted" style="color:var(--amber)">'+L(bt.miss+' कमरों का हिसाब अधूरा',bt.miss+' rooms incomplete')+'</div>':'')+'</div>';
+  });
+  h+='<div class="card"><h2>'+L('किराया','Rent')+'</h2><div class="row"><div class="sp"><div class="muted">'+L('मिला','Received')+'</div><div class="big" style="color:var(--brand)">'+rs(got)+'</div>'+split(all)+'</div>'+
+    '<div class="sp"><div class="muted">'+L('बाकी','Due')+'</div><div class="big" style="color:var(--red)">'+rs(owed)+'</div></div></div>'+rows+'</div>';
+  var m='';
+  d.buildings.forEach(function(b){var list=bills(b[0]);if(!list.length)return;var n=list.filter(function(x){return has(x.nw);}).length;
+    m+='<div class="room row'+(ADMIN?' tap" onclick="go(\'meter\',\''+b[0]+'\')"':'"')+'><b class="sp">'+esc(b[1])+'</b><span class="pill '+(n===list.length?'ok':'due')+'">'+n+'/'+list.length+L(' रीडिंग',' readings')+'</span></div>';});
+  h+='<div class="card"><h2>'+L('मीटर','Meter')+'</h2>'+(ADMIN?'':'<p class="muted">'+L('रजिस्टर की फोटो WhatsApp पर भेजें, रीडिंग अपने-आप भर जाएगी।','Send the register photo on WhatsApp; the readings fill in by themselves.')+'</p>')+m+'</div>';
+  return h;
+}
+
+// ---------- dairy ----------
+// The father writes each day; the totals, the bill and the balance with the dairy are worked out here.
+function dm(){return S.dm||S.d.today.slice(0,7);}
+function canEdit(m){return m>=addM(S.d.today.slice(0,7),-1);} // last month and this one
+function entryDate(){var m=dm(),t=S.d.today;return S.dairyDate&&S.dairyDate.slice(0,7)===m?S.dairyDate:(m===t.slice(0,7)?t:lastDay(m));}
+function dayOf(date){ // what is saved for the day, with changes still waiting on this phone on top
+  var e=S.d.dairy.filter(function(x){return x.date===date;})[0]||{}, q={};
+  IT.forEach(function(it){q[it.k]=nm(e[it.k]);});
+  BOX.forEach(function(o){if(o.action==='saveDairy'&&o.data.date===date)IT.forEach(function(it){if(it.k in o.data)q[it.k]=nm(o.data[it.k]);});});
+  return q;
+}
+// Each change goes at once with only that item, so two phones writing the same day do not wipe each other.
+function setItem(k,v){
+  var date=entryDate(), last=BOX[BOX.length-1];
+  v=Math.max(0,Math.round(nm(v)*100)/100);
+  if(!(last&&last.action==='saveDairy'&&last.data.date===date&&last.id!==FL)){last={id:rid(),action:'saveDairy',data:{date:date,month:S.d.month},msg:''};BOX.push(last);}
+  last.data[k]=v; keep(); flush();
+}
+function bump(k,s){var v=Math.max(0,Math.round((dayOf(entryDate())[k]+s)*100)/100);$('q_'+k).value=v;setItem(k,v);}
+function pickDay(date){S.dairyDate=date;S.dm=date.slice(0,7);render();window.scrollTo(0,0);}
+function pickMonth(m){S.dm=m;S.dairyDate='';S.rateDate='';S.del=null;render();}
+function dairyTable(m){
+  var g=ledgerOf(m), ed=canEdit(m), list=S.d.dairy.filter(function(x){return x.date.slice(0,7)===m;}).sort(function(a,b){return a.date<b.date?1:-1;});
+  var h='<h2>'+L('दिन-ब-दिन','Day by day')+'</h2>'; // the header box already names the month (owner 2026-12-05)
+  if(!list.length) return h+'<p class="muted">'+L('इस महीने अभी कुछ नहीं लिखा।','Nothing written this month yet.')+'</p>';
+  h+='<table><tr><th>'+L('तारीख','Date')+'</th>'+IT.map(function(it){return '<th>'+iname(it)+'</th>';}).join('')+'<th>₹</th></tr>';
+  list.forEach(function(x){h+='<tr'+(ed?' class="tap" onclick="pickDay(\''+x.date+'\')"':'')+'><td>'+(+x.date.slice(8))+'</td>'+IT.map(function(it){return '<td>'+qty(x[it.k])+'</td>';}).join('')+'<td>'+rs(x.amount)+'</td></tr>';});
+  h+='<tr class="tot"><td>'+L('कुल','Total')+'</td>'+IT.map(function(it){return '<td>'+qty(g.qty[it.k])+'</td>';}).join('')+'<td>'+rs(g.bill)+'</td></tr></table>';
+  return h+(ed?'<p class="muted">'+L('किसी दिन को बदलने के लिए उस लाइन पर दबाएँ।','Tap a line to change that day.')+'</p>':'');
+}
+function accountTable(m){
+  var g=ledgerOf(m), ed=canEdit(m), line=function(a,b,c){return '<tr'+(c?' class="tot"':'')+'><td>'+a+'</td><td>'+b+'</td></tr>';}, h='<table>';
+  g.lines.forEach(function(l){var it=itemOf(l.item);h+=line(iname(it)+' <span class="muted">'+qty(l.qty)+' '+iunit(it)+' × ₹'+l.rate+(twoRates(g,l)?', '+runDays(l):'')+'</span>',rs(l.amount));});
+  h+=line(L('कुल','Total'),rs(g.bill),1)+'</table><table style="margin-top:10px">'+
+    line(g.open<0?L('पिछला बकाया','Owed from before'):L('पिछला जमा','Left from before'),rs(Math.abs(g.open)));
+  var ps=S.d.dairyPay.filter(function(p){return p.date.slice(0,7)===m;}), sub=g.open+g.paid;
+  ps.forEach(function(p){
+    h+=line(L('दिए ','Given ')+dlabel(p.date)+(p.note?' <span class="muted">'+esc(p.note)+'</span>':'')+
+      (ed?' <button class="link" onclick="delDp(\''+p.id+'\')">'+(S.del===p.id?L('पक्का हटाएँ?','Remove for sure?'):L('हटाएँ','Remove'))+'</button>':''),'+ '+rs(p.amount));
+  });
+  if(ps.length) h+=line(sub<0?L('कुल बकाया','Total owed'):L('कुल जमा','Total with the dairy'),rs(Math.abs(sub)),1);
+  return h+line(L('इस महीने का बिल','This month\'s bill'),'− '+rs(g.bill))+line(balText(g.close),rs(Math.abs(g.close)),1)+'</table>';
+}
+function allMonths(){ // the paper's box for every month: before + given − bill = left, carried on
+  var led=S.d.ledger, p=0, b=0, sg=function(n){return n<0?'<span style="color:var(--red)">− '+rs(-n)+'</span>':rs(n);};
+  var h='<table><tr><th>'+L('महीना','Month')+'</th><th>'+L('दिए','Given')+'</th><th>'+L('बिल','Bill')+'</th><th>'+L('बचा','Left')+'</th></tr>'+
+    '<tr><td>'+L(mlabel(led[0].month)+' से पहले','Before '+mlabel(led[0].month))+'</td><td></td><td></td><td>'+sg(led[0].open)+'</td></tr>';
+  led.forEach(function(g){p+=g.paid;b+=g.bill;h+='<tr><td>'+mlabel(g.month)+'</td><td>'+rs(g.paid)+'</td><td>'+rs(g.bill)+'</td><td>'+sg(g.close)+'</td></tr>';});
+  return h+'<tr class="tot"><td>'+L('कुल','Total')+'</td><td>'+rs(p)+'</td><td>'+rs(b)+'</td><td>'+sg(led[led.length-1].close)+'</td></tr></table>'+
+    '<p class="muted">'+L('बचा = पहले का + दिए − बिल। माइनस (−) का मतलब डेयरी को देना बाकी है।','Left = before + given − bill. A minus (−) means still to pay the dairy.')+'</p>';
+}
+function vDairy(){
+  var d=S.d, m=dm(), g=ledgerOf(m), ed=canEdit(m), tm=d.today.slice(0,7);
+  var h='';
+  if(!g) return h;
+  if(ed){
+    var date=entryDate(), q=dayOf(date);
+    h+='<div class="card"><h2>'+L('डेयरी लिखें','Write dairy')+'</h2><label class="l">'+L('तारीख','Date')+'</label>'+dateBox('',date,addM(tm,-1)+'-01',lastDay(tm),'pickDay');
+    IT.forEach(function(it){
+      h+='<div class="item"><div class="sp"><div class="big">'+iname(it)+'</div><div class="muted">'+iunit(it)+'</div></div><div class="step">'+
+        '<button aria-label="'+L('कम','Less')+'" onclick="bump(\''+it.k+'\','+(-it.s)+')">−</button>'+
+        '<input type="number" inputmode="decimal" min="0" step="'+it.s+'" id="q_'+it.k+'" value="'+q[it.k]+'" oninput="setItem(\''+it.k+'\',this.value)">'+
+        '<button aria-label="'+L('ज़्यादा','More')+'" onclick="bump(\''+it.k+'\','+it.s+')">+</button></div></div>';
+    });
+    h+='<p class="muted" style="margin:8px 0 0">'+L('हर बदलाव अपने-आप सेव होता है, सेव दबाने की ज़रूरत नहीं।','Every change saves by itself; there is no save button to press.')+'</p></div>';
+  }
+  h+='<div class="card" id="dtab">'+dairyTable(m)+'</div>';
+  h+='<div class="card"><h2>'+L('डेयरी का हिसाब','Dairy account')+'</h2><div id="dacc">'+accountTable(m)+'</div>';
+  if(ed) h+='<h2 style="margin-top:14px">'+L('डेयरी वाले को पैसे दिए','Money given to the dairy')+'</h2><div class="grid2"><div><label class="l">'+L('रकम ₹','Amount ₹')+'</label><input id="dpa" type="number" inputmode="numeric" min="1"></div>'+
+    '<div><label class="l">'+L('तारीख','Date')+'</label>'+dateBox('dpd',m===tm?d.today:lastDay(m),addM(tm,-1)+'-01',lastDay(tm))+'</div></div>'+
+    '<label class="l">'+L('नोट (चाहें तो)','Note (optional)')+'</label><input id="dpn" type="text" maxlength="60">'+
+    '<button class="btn" onclick="addDp()">'+L('पैसे सेव करें','Save money given')+'</button>';
+  h+='</div><div class="card"><h2>'+L('हर महीने का हिसाब','Every month')+'</h2>'+allMonths()+'</div>';
+  if(ed){
+    var rd=S.rateDate&&S.rateDate.slice(0,7)===m?S.rateDate:entryDate(), rr=rateOn(d.rateList||[],rd);
+    h+='<div class="card"><h2>'+L('रेट','Rates')+'</h2><label class="l">'+L('किस तारीख से','From date')+'</label>'+
+      dateBox('rfrom',rd,addM(tm,-1)+'-01',lastDay(tm),'pickRateDate')+
+      '<div class="grid2">'+IT.map(function(it){
+      return '<div><label class="l">'+iname(it)+' ₹ / '+iunit(it)+'</label><input type="number" inputmode="decimal" min="0" id="r_'+it.k+'" value="'+(nm(rr[it.k])||'')+'"></div>';}).join('')+
+      '</div><button class="btn alt" onclick="saveRates()">'+L('रेट सेव करें','Save rates')+'</button><p class="muted">'+
+      L('नया रेट इस तारीख से आगे के हर दिन पर लगेगा; इससे पहले के दिन पुराने रेट पर ही रहेंगे।','A new rate counts from this date on; the days before it keep their old rate.')+'</p></div>';
+  }
+  return h;
+}
+function addDp(){
+  var amt=nm($('dpa').value), date=$('dpd').value||S.d.today, note=$('dpn').value;
+  if(!(amt>0)){toast(L('रकम भरें','Enter the amount'));return;}
+  if(waiting('saveDairyPay',function(x){return x.amount===amt&&x.date===date;})) return;
+  save('saveDairyPay',{id:rid(),date:date,amount:amt,note:note},rs(amt)+L(' डेयरी को दिए ✓',' given to the dairy ✓'),function(r){if(r)render();});
+}
+function delDp(id){ if(S.del!==id){S.del=id;render();return;} S.del=null; save('delDairyPay',{id:id},L('हटा दिया','Removed')); }
+function saveRates(){
+  var data={from:$('rfrom').value||S.d.today};
+  IT.forEach(function(it){var v=$('r_'+it.k).value;if(v!=='')data[it.k]=nm(v);});
+  save('saveRates',data,L('रेट सेव ✓ (','Rates saved ✓ (from ')+dlabel(data.from)+L(' से)',')'),function(r){if(r)render();});
+}
+
+// ---------- meter ----------
+// The register sometimes drops leading digits ("700" for 10700); suggest the reading meant.
+function fixReading(nw,old){
+  nw=nm(nw);old=nm(old);
+  if(nw>=old) return null;
+  for(var p=10;p<=1000000;p*=10){
+    if(nw>=p) continue;
+    var c=Math.floor(old/p)*p+nw;
+    if(c<old) c+=p;
+    if(c-old<=1000) return c;
+  }
+  return null;
+}
+function meterRow(x){
+  var e=S.edits[S.b+'|'+x.room]||{};
+  var nw=e.nw!==undefined?e.nw:x.nw, old=has(x.old)?x.old:(e.old!==undefined?e.old:'');
+  var h='<div class="room"'+(S.edits[S.b+'|'+x.room]?' style="box-shadow:inset 4px 0 0 var(--amber);padding-left:10px"':'')+'><div class="row"><b class="sp">'+L('कमरा ','Room ')+x.room+'</b>'+(has(x.old)?'<span class="muted">'+L('पुरानी: ','Old: ')+x.old+'</span>':'')+'</div><div class="grid2">';
+  if(!has(x.old)) h+='<div><label class="l">'+L('पुरानी रीडिंग (पिछले महीने की)','Old reading (last month\'s)')+'</label><input type="number" inputmode="numeric" value="'+old+'" oninput="ed('+x.room+',\'old\',this.value)"></div>';
+  h+='<div><label class="l">'+L('नई रीडिंग','New reading')+'</label><input type="number" inputmode="numeric" value="'+nw+'" oninput="ed('+x.room+',\'nw\',this.value)" id="n_'+x.room+'"></div>';
+  if(has(x.old)) h+='<div id="u_'+x.room+'" style="align-self:end;padding-bottom:8px">'+unitsText(nw,old)+'</div>';
+  h+='</div><div id="w_'+x.room+'">'+warnText(x.room,nw,old)+'</div></div>';
+  return h;
+}
+function unitsText(nw,old){
+  if(!has(nw)||!has(old)||nm(nw)<nm(old)) return '';
+  var u=nm(nw)-nm(old);
+  return '<b>'+u+L(' यूनिट',' units')+'</b><br><span class="muted">'+rs(u*nm(S.d.rates.bijli))+'</span>';
+}
+function warnText(room,nw,old){
+  if(!has(nw)||!has(old)) return '';
+  if(nm(nw)<nm(old)){
+    var f=fixReading(nw,old);
+    return '<div class="err">'+L('नई रीडिंग पुरानी से कम है।','The new reading is below the old one.')+(f?L(' क्या '+f+' है?',' Is it '+f+'?')+'<button onclick="useFix('+room+','+f+')">'+L('हाँ, ','Yes, ')+f+'</button>':L(' फिर से देखें।',' Check it again.'))+'</div>';
+  }
+  if(nm(nw)-nm(old)>400) return '<div class="warn">'+L((nm(nw)-nm(old))+' यूनिट बहुत ज़्यादा हैं। रीडिंग एक बार फिर देख लें।',(nm(nw)-nm(old))+' units is a lot. Check the reading once more.')+'</div>';
+  return '';
+}
+function ed(room,f,v){
+  var k=S.b+'|'+room, fresh=!S.edits[k]; S.edits[k]=S.edits[k]||{}; S.edits[k][f]=v;
+  if(fresh){var bt=document.querySelector('.sticky .btn');if(bt){bt.disabled=false;bt.textContent=L(pending()+' रीडिंग सेव करें','Save '+pending()+' readings');}}
+  var x=bills(S.b).filter(function(y){return y.room===room;})[0], e=S.edits[k];
+  var nw=e.nw!==undefined?e.nw:x.nw, old=has(x.old)?x.old:(e.old!==undefined?e.old:'');
+  if($('u_'+room)) $('u_'+room).innerHTML=unitsText(nw,old);
+  $('w_'+room).innerHTML=warnText(room,nw,old);
+}
+function useFix(room,v){ $('n_'+room).value=v; ed(room,'nw',String(v)); }
+function saveMeter(){
+  var list=[], bad=[];
+  S.d.bills.forEach(function(x){
+    var e=S.edits[x.b+'|'+x.room]; if(!e) return;
+    var nw=e.nw!==undefined?e.nw:x.nw, old=has(x.old)?x.old:(e.old!==undefined?e.old:'');
+    if(has(nw)&&has(old)&&nm(nw)<nm(old)) bad.push(bname(x.b)+L(' कमरा ',' room ')+x.room);
+    list.push({b:x.b,room:x.room,nw:e.nw!==undefined?e.nw:'',old:e.old!==undefined?e.old:''});
+  });
+  if(bad.length){toast(bad.join(', ')+L(': नई रीडिंग पुरानी से कम है',': new reading below old'));return;}
+  if(!list.length){toast(L('कुछ बदला नहीं','Nothing changed'));return;}
+  var sent={};Object.keys(S.edits).forEach(function(k){sent[k]=JSON.stringify(S.edits[k]);});
+  // Clear only what was sent; anything typed while saving stays pending.
+  save('saveReadings',{list:list},L(list.length+' रीडिंग सेव ✓',list.length+' readings saved ✓'),function(r){
+    if(r){Object.keys(sent).forEach(function(k){if(JSON.stringify(S.edits[k])===sent[k])delete S.edits[k];});render();}});
+}
+function vMeter(){
+  var d=S.d, list=bills(S.b);
+  var h=chips()+'<div class="card"><h2>'+L('मीटर रीडिंग: ','Meter readings: ')+esc(bname(S.b))+'</h2><p class="muted">₹'+d.rates.bijli+L(' प्रति यूनिट. नई रीडिंग भरकर नीचे सेव दबाएँ।',' per unit. Fill the new readings and press Save below.')+'</p>';
+  list.forEach(function(x){h+=meterRow(x);});
+  var n=pending();
+  h+='</div><div class="sticky"><button class="btn" onclick="saveMeter()"'+(n?'':' disabled')+'>'+(n?L(n+' रीडिंग सेव करें','Save '+n+' readings'):L('सब सेव है ✓','All saved ✓'))+'</button></div>';
+  return h;
+}
+
+// ---------- rent ----------
+function balPill(x){
+  if(!has(x.total)) return '<span class="pill adv">'+L('अधूरा','Incomplete')+'</span>';
+  if(x.balance>0) return '<span class="pill due">'+L('बाकी ','Due ')+rs(x.balance)+'</span>';
+  if(x.balance<0) return '<span class="pill adv">'+L('एडवांस ','Advance ')+rs(-x.balance)+'</span>';
+  return '<span class="pill ok">'+L('पूरा ✓','Paid ✓')+'</span>';
+}
+function openRoom(r){S.open=S.open===r?null:r;S.del=null;S.editRoom=false;S.mode='Cash';render();}
+function addPay(room){
+  var amt=nm($('pa').value), b=S.b;
+  if(!(amt>0)){toast(L('रकम भरें','Enter the amount'));return;}
+  // A payment waiting on the phone is sent again by itself; pressing again must not add it twice.
+  if(waiting('addPayment',function(x){return x.b===b&&x.room===room&&x.amount===amt;})) return;
+  save('addPayment',{id:rid(),b:b,room:room,amount:amt,mode:S.mode,date:$('pd').value||S.d.today,note:$('pn').value},
+    rs(amt)+' '+modeText(S.mode)+L(' सेव ✓',' saved ✓'),function(r){if(r)render();});
+}
+function delPay(id){ if(S.del!==id){S.del=id;render();return;} S.del=null; save('delPayment',{id:id},L('हटा दिया','Removed')); }
+function saveRoomInfo(room){
+  var x=bills(S.b).filter(function(y){return y.room===room;})[0], data={b:S.b,room:room}, n=0;
+  // Only changed boxes go, so a phone showing old numbers cannot undo the other phone's change.
+  [['rent','er'],['safai','es'],['ob','eo']].forEach(function(f){var e=$(f[1]);if(e&&e.value!==(has(x[f[0]])?String(x[f[0]]):'')){data[f[0]]=e.value;n++;}});
+  if(!n){S.editRoom=false;render();return;}
+  save('saveRoom',data,L('सेव ✓','Saved ✓'),function(r){if(r){S.editRoom=false;render();}});
+}
+function panel(x){
+  var cur=S.d.month===latest(), obEdit=x.firstMonth||(cur&&has(x.ob)), P=S.d.payments.filter(function(p){return p.b===S.b&&p.room===x.room;});
+  var line=function(a,b){return '<tr><td>'+a+'</td><td>'+b+'</td></tr>';};
+  var h='<div class="panel"><table>'+
+    line(L('बिजली','Electricity')+(has(x.units)?' ('+x.units+L(' यूनिट',' units')+' × ₹'+x.rate+')':''),has(x.amt)?rs(x.amt):'?')+line(L('किराया','Rent'),has(x.rent)?rs(x.rent):'?')+
+    line(L('सफाई','Safai'),rs(x.safai))+line(L('पिछला बाकी (O.B.)','Previous balance (O.B.)'),has(x.ob)?rs(x.ob):'?')+
+    '<tr class="tot"><td>'+L('कुल','Total')+'</td><td>'+(has(x.total)?rs(x.total):'?')+'</td></tr>'+line(L('मिला','Received'),rs(x.paid))+
+    (has(x.balance)?'<tr class="tot"><td>'+(x.balance<0?L('एडवांस','Advance'):L('बाकी','Due'))+'</td><td>'+rs(Math.abs(x.balance))+'</td></tr>':'')+'</table>';
+  var obMiss=/O\.B\./.test(x.check);
+  if(x.check) h+='<div class="warn">'+L('अधूरा: ','Incomplete: ')+checkText(x.check)+'.'+
+    (/reading|</.test(x.check)?(ADMIN?L(' मीटर में रीडिंग भरें।',' Fill the reading in Meter.'):L(' रीडिंग WhatsApp की फोटो से अपने-आप भरेगी।',' The reading fills in by itself from the WhatsApp photo.')):'')+
+    (/rent/.test(x.check)||(obMiss&&obEdit)?L(' नीचे "किराया / सफाई बदलें" से भरें।',' Fill it below with "Change rent / safai".'):'')+
+    (obMiss&&!obEdit?L(' पिछला बाकी पिछले महीने से आता है: पहले वह महीना पूरा करें।',' The previous balance comes from last month: complete that month first.'):'')+'</div>';
+  if(P.length){
+    h+='<h2 style="margin-top:12px">'+L('मिले पैसे','Money received')+'</h2>';
+    P.forEach(function(p){
+      h+='<div class="row room"><div class="sp">'+rs(p.amount)+' <span class="muted">'+modeText(p.mode)+' · '+dlabel(p.date)+(p.note?' · '+esc(p.note):'')+'</span></div>'+
+        (cur?'<button class="link" onclick="delPay(\''+p.id+'\')">'+(S.del===p.id?L('पक्का हटाएँ?','Remove for sure?'):L('हटाएँ','Remove'))+'</button>':'')+'</div>';
+    });
+  }
+  // New money always goes into the latest month, so the form lives only there.
+  if(cur) h+='<h2 style="margin-top:12px">'+L('पैसे मिले','Add money received')+'</h2><label class="l">'+L('रकम ₹','Amount ₹')+'</label><input id="pa" type="number" inputmode="numeric" min="1" value="'+(x.balance>0?x.balance:'')+'">'+
+    '<div class="seg"><button class="'+(S.mode==='Cash'?'on':'')+'" onclick="S.mode=\'Cash\';this.className=\'on\';this.nextSibling.className=\'\'">'+L('कैश','Cash')+'</button>'+
+    '<button class="'+(S.mode==='Online'?'on':'')+'" onclick="S.mode=\'Online\';this.className=\'on\';this.previousSibling.className=\'\'">'+L('ऑनलाइन','Online')+'</button></div>'+
+    '<div class="grid2"><div><label class="l">'+L('तारीख','Date')+'</label>'+dateBox('pd',S.d.today,S.d.since,lastDay(S.d.today.slice(0,7)))+'</div>'+
+    '<div><label class="l">'+L('नोट (चाहें तो)','Note (optional)')+'</label><input id="pn" type="text" maxlength="60"></div></div>'+
+    '<button class="btn" onclick="addPay('+x.room+')">'+L('पैसे सेव करें','Save payment')+'</button>';
+  else h+='<p class="muted" style="margin:12px 0 0">'+L('यह पुराना महीना है। नए पैसे '+mlabel(latest())+' में लिखें।','This is an old month. Write new money in '+mlabel(latest())+'.')+'</p><button class="btn alt" onclick="load(\''+latest()+'\')">'+L(mlabel(latest())+' खोलें','Open '+mlabel(latest()))+'</button>';
+  if(!S.editRoom) h+='<button class="link" onclick="S.editRoom=true;render()">'+L('किराया / सफाई बदलें','Change rent / safai')+'</button>';
+  else h+='<div class="grid2"><div><label class="l">'+L('किराया ₹','Rent ₹')+'</label><input id="er" type="number" inputmode="numeric" value="'+(has(x.rent)?x.rent:'')+'"></div>'+
+    '<div><label class="l">'+L('सफाई ₹','Safai ₹')+'</label><input id="es" type="number" inputmode="numeric" value="'+x.safai+'"></div>'+
+    (obEdit?'<div><label class="l">'+L('पिछला बाकी (O.B.) ₹','Previous balance (O.B.) ₹')+'</label><input id="eo" type="number" inputmode="numeric" value="'+(has(x.ob)?x.ob:'')+'"></div>':'')+
+    '</div>'+(obEdit&&!x.firstMonth?'<p class="muted">'+L('पिछला बाकी पिछले महीने से अपने-आप आता है। इसे सिर्फ़ नया किरायेदार आने पर बदलें (जैसे 0)।','The previous balance comes from last month by itself. Change it only for a new tenant (e.g. 0).')+'</p>':'')+
+    '<button class="btn alt" onclick="saveRoomInfo('+x.room+')">'+L('यह सेव करें','Save this')+'</button><p class="muted">'+
+    (cur?L('नया किराया इसी महीने से लगेगा और आगे के महीनों में अपने-आप जाएगा।','The new rent counts from this month and carries into the next months by itself.'):L('यह बदलाव सिर्फ़ '+mlabel(S.d.month)+' में होगा।','This change is only for '+mlabel(S.d.month)+'.'))+'</p>';
+  return h+'</div>';
+}
+function vRent(){
+  var list=bills(S.b), t=tot(list);
+  var h=chips()+'<div class="card"><div class="muted">'+esc(bname(S.b))+'</div><div class="row">'+
+    '<div class="sp"><div class="muted">'+L('कुल','Total')+'</div><div class="big">'+rs(t.due)+'</div></div>'+
+    '<div class="sp"><div class="muted">'+L('मिला','Received')+'</div><div class="big" style="color:var(--brand)">'+rs(t.got)+'</div></div>'+
+    '<div class="sp"><div class="muted">'+L('बाकी','Due')+'</div><div class="big" style="color:var(--red)">'+rs(t.owed)+'</div></div></div>'+split(t)+
+    (t.miss?'<div class="muted" style="color:var(--amber)">'+L(t.miss+' कमरे अधूरे: उनका कुल और बाकी इसमें नहीं जुड़ा',t.miss+' rooms incomplete: their total and due are not added here')+'</div>':'')+'</div><div class="card">';
+  list.forEach(function(x){
+    h+='<div class="room"><div class="row tap" onclick="openRoom('+x.room+')"><b class="sp">'+L('कमरा ','Room ')+x.room+' <span class="muted">'+(has(x.total)?rs(x.total):'')+'</span></b>'+balPill(x)+'</div>';
+    if(S.open===x.room) h+=panel(x);
+    h+='</div>';
+  });
+  return h+'</div><p class="muted">'+L('पैसे कैश में आएँ या ऑनलाइन, कमरे पर दबाकर लिख दें। नए पैसे सबसे नए महीने ('+mlabel(latest())+') में जुड़ते हैं। बाकी पैसा अगले महीने के O.B. में अपने-आप जाता है।',
+    'Cash or online, tap the room and write it. New money counts in the newest month ('+mlabel(latest())+'). Whatever is still due goes into next month\'s O.B. by itself.')+'</p>';
+}
+
+// ---------- pdf ----------
+function vPdf(){
+  var d=S.d, miss={}, tm=d.today.slice(0,7), pm=S.pm||(ledgerOf(addM(tm,-1))?addM(tm,-1):tm);
+  d.bills.forEach(function(x){if(!has(x.total))miss[x.b]=(miss[x.b]||0)+1;});
+  var h='<div class="card"><h2>'+L('किराया','Rent')+'</h2>'+monthBox(d.months,d.month,'pickRent')+'<p class="muted">'+L('हर बिल्डिंग की शीट और हर कमरे की पर्ची (एक पेज पर 12), पुराने कागज़ जैसी।','Each building\'s sheet and each room\'s slip (12 on a page), like the old paper.')+'</p>';
+  var mk=Object.keys(miss);
+  if(mk.length) h+='<div class="warn">'+mk.map(function(b){return esc(bname(b))+': '+miss[b]+L(' कमरे',' rooms');}).join(', ')+
+    L(' अधूरे हैं: शीट में उनके खाने खाली रहेंगे और उनकी पर्ची नहीं बनेगी।',' are incomplete: their boxes stay empty on the sheet and they get no slip.')+'</div>';
+  h+='<button class="btn" id="pdfbtn" onclick="makePdf()">'+L('किराये की PDF बनाएँ','Make rent PDF')+'</button><div id="pdfout"></div></div>';
+  h+='<div class="card"><h2>'+L('डेयरी का हिसाब (अंग्रेज़ी में)','Dairy account (in English)')+'</h2>'+monthBox(d.ledger.map(function(x){return x.month;}),pm,'pickPm')+
+    '<p class="muted">'+L('पूरा महीना: हर दिन की एंट्री, हर चीज़ की मात्रा, रेट और रकम, बिल, दिए पैसे और बचा पैसा।','The whole month: every day, each item\'s quantity, rate and amount, the bill, money given and what is left.')+'</p>'+
+    '<button class="btn" id="dpdfbtn" onclick="dairyPdf(\''+pm+'\')">'+L('डेयरी की PDF बनाएँ','Make dairy PDF')+'</button><div id="dpdfout"></div></div>';
+  return h;
+}
+function sheetPage(doc,parts,mon,yr){
+  var W=[11,19,19,13,11,15,17,13,17,18,14,18], X0=12.5, xs=[X0], H=['R.No.','New Unit','Old Unit','Total','Rate','Amt.','Rent','Safai','O.B.','Total','Paid','Balance'];
+  W.forEach(function(w,i){xs.push(xs[i]+w);});
+  var R=xs[W.length], y=14, n=0;
+  parts.forEach(function(p){n+=p.rows.length+(p.label?1:0);});
+  doc.setDrawColor(0);doc.setLineWidth(0.3);doc.setFont('helvetica','bold');doc.setFontSize(12);
+  doc.rect(X0,y,R-X0,9);
+  doc.text('MONTH',(xs[1]+xs[3])/2,y+6.2,{align:'center'});
+  doc.text(mon,(xs[3]+xs[6])/2,y+6.2,{align:'center'});
+  doc.text(yr,(xs[9]+xs[10])/2,y+6.2,{align:'center'});
+  y+=9;doc.setFontSize(8.5);
+  H.forEach(function(t,i){doc.rect(xs[i],y,W[i],8);doc.text(t,xs[i]+W[i]/2,y+5.3,{align:'center'});});
+  y+=8;
+  var rh=Math.min(11,(297-12-y)/n);
+  parts.forEach(function(p){
+    if(p.label){doc.setFont('helvetica','bold');doc.setFontSize(12);doc.rect(X0,y,R-X0,rh);doc.text(p.label,(X0+R)/2,y+rh/2+1.6,{align:'center'});y+=rh;}
+    doc.setFont('helvetica','normal');doc.setFontSize(rh>=10?11:10);
+    p.rows.forEach(function(x){
+      var v=[x.room,x.nw,x.old,x.units,x.rate,x.amt,x.rent,x.safai,x.ob,x.total,'',''];
+      v.forEach(function(c,i){doc.rect(xs[i],y,W[i],rh);if(has(c))doc.text(String(c),xs[i]+W[i]/2,y+rh/2+1.6,{align:'center'});});
+      y+=rh;
+    });
+  });
+}
+function slipPages(doc,p,mon){
+  var tag=p.b==='M'?'':'No. '+p.b;
+  p.rows.forEach(function(x,i){
+    if(i%12===0){
+      doc.addPage();doc.setDrawColor(160);doc.setLineWidth(0.2);doc.setLineDashPattern([1.5,1.5],0);
+      doc.line(70,0,70,297);doc.line(140,0,140,297);for(var k=1;k<4;k++)doc.line(0,k*74.25,210,k*74.25);
+      doc.setLineDashPattern([],0);doc.setDrawColor(0);
+    }
+    var x0=(i%3)*70, y0=(Math.floor(i/3)%4)*74.25;
+    doc.setFont('helvetica','normal');doc.setFontSize(12);
+    doc.text(mon,x0+8,y0+12);doc.text(String(x.room),x0+62,y0+12,{align:'right'});
+    if(tag){doc.setFontSize(8);doc.text(tag,x0+62,y0+16.5,{align:'right'});}
+    var vals=[x.nw,x.old,x.units,x.rate,x.amt,x.rent,x.safai,x.ob,x.total], labs=['','','','','Electricity','Rent','Safai','O.B.','Total'];
+    for(var k=0;k<9;k++){
+      var yy=y0+20+k*5.9;
+      doc.setFontSize(11);if(has(vals[k]))doc.text(String(vals[k]),x0+30,yy,{align:'right'});
+      if(labs[k]){doc.setFontSize(k===4?7:11);doc.text(labs[k],x0+33,yy);}
+    }
+  });
+}
+function pdfLib(){
+  var J=window.jspdf&&window.jspdf.jsPDF;
+  if(!J) toast(L('PDF टूल लोड नहीं हुआ। इंटरनेट देखकर ↻ दबाएँ।','The PDF tool did not load. Check the internet and press ↻.'));
+  return J;
+}
+function stamp(){var t=new Date();return S.d.today+' '+('0'+t.getHours()).slice(-2)+('0'+t.getMinutes()).slice(-2);}
+function makePdf(){
+  var J=pdfLib(); if(!J) return;
+  var d=S.d, p=d.month.split('-'), mon=EM[+p[1]-1]+'.', doc=new J({unit:'mm',format:'a4'}), first=true;
+  [['M'],['1'],['2','3']].forEach(function(g){
+    var parts=g.map(function(b){var x=d.buildings.filter(function(y){return y[0]===b;})[0];return {b:b,label:x?x[2]:'',rows:bills(b)};})
+      .filter(function(x){return x.rows.length;});
+    if(!parts.length) return;
+    if(!first) doc.addPage(); first=false;
+    sheetPage(doc,parts,mon,p[0]);
+    // Slips go only to rooms with a full total; an incomplete slip must not reach a tenant.
+    parts.forEach(function(x){slipPages(doc,{b:x.b,rows:x.rows.filter(function(y){return has(y.total);})},mon);});
+  });
+  finishPdf(doc,'Hisaab-'+d.month+' printed '+stamp()+'.pdf','pdfout','pdfbtn');
+}
+// The month's dairy account for the family, always in English (helvetica has no ₹, hence "Rs.").
+function dairyPdf(m){
+  var J=pdfLib(); if(!J) return;
+  var g=ledgerOf(m), mn=EM[+m.slice(5,7)-1]+' '+m.slice(0,4), pmn=EM[+addM(m,-1).slice(5,7)-1]+' '+addM(m,-1).slice(0,4);
+  var doc=new J({unit:'mm',format:'a4'}), X=18, R=192, y=24;
+  var money=function(n){return 'Rs. '+(Math.round(Math.abs(n)*100)/100).toLocaleString('en-IN');};
+  var day=function(dt){return (+dt.slice(8))+' '+EM[+dt.slice(5,7)-1].slice(0,3)+' '+dt.slice(0,4);};
+  var text=function(t,x,al,bold,size){doc.setFont('helvetica',bold?'bold':'normal');doc.setFontSize(size||11);doc.text(String(t),x,y,al?{align:al}:undefined);};
+  var rule=function(){doc.setDrawColor(170);doc.setLineWidth(0.2);doc.line(X,y-4.6,R,y-4.6);};
+  text('Dairy account: '+mn,X,'',1,18);
+  doc.setTextColor(100);text('Made on '+day(S.d.today),R,'right',0,9);doc.setTextColor(0);
+  y+=13; text('1. Bill for '+mn,X,'',1,13); y+=8;
+  var cx=[X,X+82,X+128,R];
+  doc.setTextColor(100);['Item','Quantity','Rate','Amount'].forEach(function(t,i){text(t,cx[i],i?'right':'',1,10);});doc.setTextColor(0);
+  y+=7;
+  g.lines.forEach(function(l){
+    var it=itemOf(l.item), when=twoRates(g,l)?' ('+(l.from===l.to?'':(+l.from.slice(8))+'-')+day(l.to)+')':'';
+    rule();text(it.e+when,cx[0]);text(qty(l.qty)+' '+it.ue,cx[1],'right');text(money(l.rate)+' / '+it.ue,cx[2],'right');text(money(l.amount),cx[3],'right');y+=7;
+  });
+  rule();text('Bill for '+mn,cx[0],'',1);text(money(g.bill),cx[3],'right',1);y+=14;
+  text('2. Money with the dairy',X,'',1,13); y+=8;
+  var acc=[[(g.open<0?'Owed to the dairy':'Left with the dairy')+' at the end of '+pmn,money(g.open),0]];
+  var ps=S.d.dairyPay.filter(function(p){return p.date.slice(0,7)===m;}), sub=g.open+g.paid;
+  ps.forEach(function(p){acc.push(['Given to the dairy on '+day(p.date)+(p.note?' ('+p.note+')':''),'+ '+money(p.amount),0]);});
+  if(ps.length) acc.push([sub<0?'Total owed to the dairy':'Total with the dairy',money(sub),1]);
+  acc.push(['Bill for '+mn,'- '+money(g.bill),0]);
+  acc.push([(g.close<0?'Still to pay the dairy':'Left with the dairy')+' at the end of '+mn,money(g.close),1]);
+  acc.forEach(function(a){rule();text(a[0],X,'',a[2]);text(a[1],R,'right',a[2]);y+=7;});
+  // 3. Every day written this month: on this page when it fits, else on the next.
+  var days=S.d.dairy.filter(function(x){return x.date.slice(0,7)===m;}).sort(function(a,b){return a.date<b.date?-1:1;});
+  y+=7;
+  if(y+(days.length+3)*6.2>285){doc.addPage();y=22;}
+  text('3. Every day',X,'',1,13); y+=8;
+  var dx=[X,X+50,X+78,X+104,X+128,R];
+  doc.setTextColor(100);['Date'].concat(IT.map(function(it){return it.e+' ('+it.ue+')';})).concat(['Amount']).forEach(function(t,i){text(t,dx[i],i?'right':'',1,10);});doc.setTextColor(0);
+  y+=6.2;
+  days.forEach(function(x){
+    rule();text(day(x.date),dx[0],'',0,10);IT.forEach(function(it,i){if(nm(x[it.k]))text(qty(x[it.k]),dx[i+1],'right',0,10);});text(money(x.amount),dx[5],'right',0,10);y+=6.2;
+    if(y>285){doc.addPage();y=22;}
+  });
+  rule();text('Total',dx[0],'',1,10);IT.forEach(function(it,i){text(qty(g.qty[it.k]),dx[i+1],'right',1,10);});text(money(g.bill),dx[5],'right',1,10);
+  finishPdf(doc,'Dairy-'+m+' printed '+stamp()+'.pdf','dpdfout','dpdfbtn');
+}
+function finishPdf(doc,name,outId,btnId){
+  var ok=true; try{doc.save(name);}catch(e){ok=false;}
+  var out=$(outId), btn=$(btnId);
+  out.innerHTML='<p>'+(ok?L('PDF बन गई: ','PDF made: ')+'<b>'+esc(name)+'</b>. '+L('फ़ोन की Downloads में देखें।','Look in the phone\'s Downloads.'):L('फ़ोन में डाउनलोड नहीं हो पाई।','Could not download on this phone.'))+'</p>';
+  var file=null; try{file=new File([doc.output('blob')],name,{type:'application/pdf'});}catch(e){}
+  if(file&&navigator.canShare&&navigator.canShare({files:[file]})){S.file=file;out.innerHTML+='<button class="btn alt" onclick="sharePdf()">'+L('WhatsApp पर भेजें','Send on WhatsApp')+'</button>';}
+  btn.disabled=true;
+  run('savePdf',{name:name,b64:doc.output('datauristring').split(',')[1]}).then(function(){
+    out.innerHTML+='<p class="muted">'+L('Drive के "Hisaab PDFs" फ़ोल्डर में भी सेव हो गई।','Also saved in the Drive folder "Hisaab PDFs".')+'</p>';btn.disabled=false;
+  },function(e){out.innerHTML+='<p class="muted">'+L('Drive में सेव नहीं हुई: ','Not saved in Drive: ')+esc(e.message)+'</p>';btn.disabled=false;});
+}
+function sharePdf(){ navigator.share({files:[S.file],title:S.file.name}).catch(function(e){if(e&&e.name!=='AbortError')toast(L('भेज नहीं पाए: ','Could not send: ')+e.message);}); }
+
+var VIEWS={home:vHome,dairy:vDairy,meter:vMeter,rent:vRent,pdf:vPdf};
+function pickRent(m){
+  if(pending()) return toast(L('पहले रीडिंग सेव करें','Save the readings first'));
+  S.open=null;load(m);
+}
+function pickPm(m){S.pm=m;render();}
+// Any touch outside an open list or calendar closes it (pointerdown, as iPhone Safari sends no click for a tap on plain page);
+// a tap on a box opens or closes it, ‹ › turn the calendar's month, a tap on another month or day picks it.
+document.addEventListener('pointerdown',function(e){var o=document.querySelector('.dd.open');if(o&&!o.contains(e.target))ddShow(o,false);});
+document.addEventListener('click',function(e){
+  var t=e.target, dd=t.closest('.dd'), b=t.closest('.dd-b'), o=t.closest('.dd-o'), n=t.closest('.dp-nav'), dy=t.closest('.dp-d');
+  if(b){var on=!dd.classList.contains('open'); if(on&&dd.classList.contains('dp')) calDraw(dd,dd.querySelector('input').value.slice(0,7)); return ddShow(dd,on);}
+  if(n) return calDraw(dd,addM(dd.dataset.view,+n.dataset.step));
+  if(dy){
+    ddShow(dd,false); if(dy.classList.contains('on')) return;
+    dd.querySelector('input').value=dy.dataset.d; dd.querySelector('.dd-b span').textContent=dlabel(dy.dataset.d);
+    if(dd.dataset.fn) window[dd.dataset.fn](dy.dataset.d);
+    return;
+  }
+  if(!o) return;
+  ddShow(dd,false);
+  if(!o.classList.contains('on')) window[dd.dataset.fn](o.dataset.m);
+});
+// Back in the app after a while: send what waits, then fresh numbers, unless something is half typed.
+function typing(){var a=document.activeElement;return !!a&&/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName);}
+function idle(){return S.d&&S.open===null&&!S.editRoom&&!pending()&&!typing()&&!document.querySelector('.dd.open');}
+document.addEventListener('visibilitychange',function(){
+  if(document.hidden||!S.d) return;
+  flush();
+  if(idle()&&!BOX.length) run('load',{month:cur()}).then(function(r){if(idle()&&!BOX.length){S.d=r;render();}},function(){});
+});
+window.addEventListener('online',function(){flush();});
+heading();
+function start(hash){
+  var m=/(?:^|&)k=([^&]+)/.exec(hash), k=m?m[1]:'';
+  if(/(?:^|&)m=1(?:&|$)/.test(hash)){ADMIN=true;NAV.splice(2,0,['meter','मीटर','Meter']);}
+  try{ if(k) localStorage.setItem('hisaab-k',k); else k=localStorage.getItem('hisaab-k')||''; }catch(e){}
+  S.key=k; load();
+}
+if(window.google&&google.script) google.script.url.getLocation(function(loc){start(loc.hash||'');}); else start(location.hash.slice(1));
+</script>
+</body>
+</html>
