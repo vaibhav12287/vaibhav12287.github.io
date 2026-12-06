@@ -372,8 +372,8 @@ function twin(r, list, days) {
   return list.some(function (a) {
     if (a === r || Math.abs(Number(a.amount) - Number(r.amount)) > 0.5) return false;
     if (Math.abs(Date.parse(String(a.date).slice(0, 10)) - Date.parse(String(r.date).slice(0, 10))) > days * 86400000) return false;
-    var a4 = String(a.card || '').replace(/\D/g, '').slice(-4);
-    return !d4 || !a4 || a4 === d4;
+    var a4 = String(a.card || '').replace(/\D/g, '').slice(-4), n = Math.min(a4.length, d4.length);
+    return !n || a4.slice(-n) === d4.slice(-n); // SBI statements print only the last 2 digits ("70" for 9770)
   });
 }
 function own(manual, keep, mail) {
