@@ -323,6 +323,7 @@ var istNow = function () { return istOf(Date.now()); };
 var thisMonth = function () { return istNow().toISOString().slice(0, 7); };
 var today = function () { return istNow().toISOString().slice(0, 10); };
 var addMonths = function (ym, n) { return new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7) - 1 + n, 1)).toISOString().slice(0, 7); };
+var monthYear = function (ym) { return MON[+ym.slice(5, 7) - 1] + ' ' + ym.slice(0, 4); };
 var monthLabel = function (ym) { return MON[+ym.slice(5, 7) - 1] + (ym.slice(0, 4) === thisMonth().slice(0, 4) ? '' : ' ' + ym.slice(0, 4)); };
 var dayLabel = function (d) { return +d.slice(8, 10) + ' ' + MON[+d.slice(5, 7) - 1]; };
 var weekday = function (d) { return WD[new Date(d + 'T00:00:00Z').getUTCDay()]; };
@@ -420,7 +421,7 @@ function calcEmis(emis, jarvis, month) {
   var loans = new Set(jarvis.map(function (j) { return j.loan; })), txns = new Set(jarvis.map(function (j) { return j.txn; }).filter(Boolean));
   return emis
     .filter(function (e) { return e.removed !== true && !(e.loan && loans.has(e.loan)) && !(e.txn && txns.has(e.txn)) && String(e.from) <= month && (!e.to || String(e.to) >= month); })
-    .map(function (e) { return {id: e.id, name: String(e.name), monthly: Number(e.monthly) || 0, day: Number(e.day) || null, ends: e.to || '', estimate: e.estimate === true, saved: true}; })
+    .map(function (e) { return {id: e.id, name: String(e.name), monthly: Number(e.monthly) || 0, day: Number(e.day) || null, starts: String(e.from || ''), ends: e.to || '', estimate: e.estimate === true, saved: true}; })
     .concat(jarvis.filter(function (j) { return j.month === month; })
       .map(function (j) { return {id: j.id, name: j.name, monthly: j.monthly, day: j.day, ends: j.last, estimate: false, saved: false}; }))
     .sort(function (a, b) { return b.monthly - a.monthly; });
@@ -685,7 +686,9 @@ function drawEmis() {
   var v = S.view, emi = v.emis.filter(function (e) { return e.ends; }), fixed = v.emis.filter(function (e) { return !e.ends; });
   var sum = function (l) { return l.reduce(function (s, e) { return s + e.monthly; }, 0); };
   var item = function (e) {
-    var bits = [e.day ? 'Due on the ' + ordinal(e.day) : '', e.ends ? 'last in ' + monthLabel(e.ends) : ''].filter(Boolean).join(', ');
+    // A row that is one month's instalment (its name says which, "EMI 1 of 3") is due once; the rest repeat to their last month.
+    var bits = e.ends && e.starts === e.ends ? 'Due ' + (e.day ? 'on ' + e.day + ' ' : 'in ') + monthYear(e.ends)
+      : [e.day ? 'Due on the ' + ordinal(e.day) : '', e.ends ? 'last in ' + monthYear(e.ends) : ''].filter(Boolean).join(', ');
     return row({name: esc(e.name) + (e.estimate ? '<span class="chip">' + (e.monthly ? 'estimate' : 'amount needed') + '</span>' : ''), detail: esc(bits.charAt(0).toUpperCase() + bits.slice(1)), fig: inr(e.monthly, true), act: e.saved ? 'emi:' + e.id : ''});
   };
   $('emiBody').innerHTML =
