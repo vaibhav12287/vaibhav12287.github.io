@@ -225,7 +225,7 @@ input::-webkit-inner-spin-button,input::-webkit-outer-spin-button{-webkit-appear
     <div class="section">
       <div class="section-head"><h2>Money this month</h2></div>
       <div class="panel" id="flow"></div>
-      <p class="foot">Debited counts every alert from your cards and bank. Card bill payments repay card spends, so they appear in it but are never counted as spending twice.</p>
+      <p class="foot">Every debit and credit counts on one line: spending, Maa's, investments, or EMIs and fixed costs. Only card bill payments, your own transfers and salary stay out, since each would count the same money twice.</p>
     </div>
     <div class="section">
       <div class="section-head"><h2>Where it went</h2><button type="button" class="link" data-go="spends">All spends</button></div>
@@ -339,27 +339,25 @@ function short(n) { // axis ticks, Indian style: ₹800, ₹6K, ₹1.2L
   return '₹' + (v >= 1e5 ? +(v / 1e5).toFixed(v % 1e5 ? 1 : 0) + 'L' : v >= 1e3 ? +(v / 1e3).toFixed(v % 1e3 && v < 1e4 ? 1 : 0) + 'K' : Math.round(v));
 }
 
-// <calc> The claude.ai dashboard's sums (its calcs spends, emis_now, month and by_shop), plus money that came in.
+// <calc> The month's sums. His rule (2026-12-06): "Count each and every transaction ... Debit, credit." Every debit
+// and credit lands on one line: spending; Maa's line (her ₹80,000); the investment line (₹40,000); EMIs and fixed
+// costs; or, for the few that would count the same rupee twice, an internal move: card bill payments (the card spends
+// they pay are already counted), his own transfers, and salary (the month's starting figure).
 var RULES = [
-  [/\bCRED\b|BILLDESK|AMERICAN EXPRESS|\bAMEX\b|BOBCARD|SBI ?CARD|CREDIT ?CARD|SCAPIA|FEDERAL BANK/i, 'card bill payment'],
-  [/MEENAKSHI/i, 'to Maa'],
-  [/GROWW|GULLAK|MIRAE|ZERODHA|INDIAN CLEARING|MUTUAL FUND/i, 'investment'],
-  [/ADITYA ?BIRLA|MONEYVIEW|WHIZDM|SNAPMINT/i, 'EMI, counted above'],
-  [/OPENAI|CHATGPT|ANTHROPIC|CLAUDE\.AI/i, 'subscription, counted above'],
-  [/ASHISH/i, "Ashish's card, counted above"],
-  [/VAIBHAV YADAV/i, 'to yourself']
+  [/\bCRED\b|BILLDESK|AMERICAN EXPRESS|\bAMEX\b|BOBCARD|SBI ?CARD|CREDIT ?CARD|SCAPIA|FEDERAL BANK/i, 'card bill payment, its spends already counted', 'internal'],
+  [/MEENAKSHI/i, 'to Maa, in her line', 'maa'],
+  [/GROWW|GULLAK|MIRAE|ZERODHA|INDIAN CLEARING|MUTUAL FUND/i, 'invested, in the investment line', 'invest'],
+  [/ADITYA ?BIRLA|MONEYVIEW|WHIZDM|SNAPMINT/i, 'EMI, in EMIs and fixed costs', 'emi'],
+  [/OPENAI|CHATGPT|ANTHROPIC|CLAUDE\.AI/i, 'subscription, in EMIs and fixed costs', 'emi'],
+  [/ASHISH/i, "Ashish's card, in EMIs and fixed costs", 'emi'],
+  [/VAIBHAV YADAV/i, 'to your own account', 'internal']
 ];
-// Money in mirrors money out: from Maa (her share is a fixed budget line), from his own accounts, salary, card bill
-// payments and investments coming back, and loans are not new spending money. A credit the parser could not name
-// waits for him.
 var IN_RULES = [
-  [/MEENAKSHI/i, 'from Maa, like money to Maa'],
-  [/\bVAIBHAV\b/i, 'from your own account'],
-  [/SALARY|PAYROLL|SAL CREDIT/i, 'salary, already the budget'],
-  [/\bCRED\b|BILLDESK|AMERICAN EXPRESS|\bAMEX\b|BOBCARD|SBI ?CARD|CREDIT ?CARD|CARD ?BILL|SCAPIA|FEDERAL BANK/i, 'a card bill payment coming back'],
-  [/GROWW|GULLAK|MIRAE|ZERODHA|INDIAN CLEARING|MUTUAL FUND/i, 'from investments'],
-  [/ADITYA ?BIRLA|MONEYVIEW|WHIZDM|SNAPMINT/i, 'loan money'],
-  [/^Credit to check/i, 'sender not named: tap to count it']
+  [/MEENAKSHI/i, 'from Maa, in her line', 'maa'],
+  [/\bVAIBHAV\b/i, 'from your own account', 'internal'],
+  [/SALARY|PAYROLL|SAL CREDIT/i, 'salary, the month\'s starting figure', 'internal'],
+  [/\bCRED\b|BILLDESK|AMERICAN EXPRESS|\bAMEX\b|BOBCARD|SBI ?CARD|CREDIT ?CARD|CARD ?BILL|SCAPIA|FEDERAL BANK/i, 'a card bill payment coming back', 'internal'],
+  [/GROWW|GULLAK|MIRAE|ZERODHA|INDIAN CLEARING|MUTUAL FUND/i, 'from investments, in the investment line', 'invest']
 ];
 function sets(skips) {
   return {skipped: new Set(skips.filter(function (s) { return s.skip === true; }).map(function (s) { return s.id; })),
@@ -377,8 +375,9 @@ function calcSpends(alerts, manual, emis, skips, jarvis, month) {
     .filter(function (r) { return String(r.date).slice(0, 7) === month && Number(r.amount) > 0; })
     .map(function (r) {
       var rule = r.hand || k.kept.has(r.id) ? null : RULES.filter(function (x) { return x[0].test(r.name); })[0];
-      var why = moved.has(r.id) ? 'moved to EMI' : k.skipped.has(r.id) ? 'marked not counted' : rule ? rule[1] : '';
-      return {id: r.id, date: r.date, time: String(r.time), name: String(r.name), card: String(r.card || ''), amount: Number(r.amount), counted: !why, why: why, hand: !!r.hand};
+      var line = moved.has(r.id) ? 'emi' : k.skipped.has(r.id) ? 'skipped' : rule ? rule[2] : 'spend';
+      var why = moved.has(r.id) ? 'moved to EMI' : k.skipped.has(r.id) ? 'left out by you' : rule ? rule[1] : '';
+      return {id: r.id, date: r.date, time: String(r.time), name: String(r.name), card: String(r.card || ''), amount: Number(r.amount), line: line, counted: line === 'spend', why: why, hand: !!r.hand};
     })
     .sort(function (a, b) { return b.time.localeCompare(a.time); });
 }
@@ -390,8 +389,9 @@ function calcCredits(credits, manual, skips, month) {
     .filter(function (r) { return String(r.date).slice(0, 7) === month && Number(r.amount) > 0; })
     .map(function (r) {
       var rule = r.hand || k.kept.has(r.id) ? null : IN_RULES.filter(function (x) { return x[0].test(r.name); })[0];
-      var why = k.skipped.has(r.id) ? 'marked not counted' : rule ? rule[1] : '';
-      return {id: r.id, date: r.date, time: String(r.time), name: String(r.name), card: String(r.card || ''), amount: Number(r.amount), counted: !why, why: why, came: true, hand: !!r.hand};
+      var line = k.skipped.has(r.id) ? 'skipped' : rule ? rule[2] : 'in';
+      var why = k.skipped.has(r.id) ? 'left out by you' : rule ? rule[1] : /^Credit to check/.test(r.name) ? 'sender not named: check it' : '';
+      return {id: r.id, date: r.date, time: String(r.time), name: String(r.name), card: String(r.card || ''), amount: Number(r.amount), line: line, counted: line === 'in', why: why, came: true, hand: !!r.hand};
     })
     .sort(function (a, b) { return b.time.localeCompare(a.time); });
 }
@@ -406,38 +406,34 @@ function calcEmis(emis, jarvis, month) {
       .map(function (j) { return {id: j.id, name: j.name, monthly: j.monthly, day: j.day, ends: j.last, estimate: false, saved: false}; }))
     .sort(function (a, b) { return b.monthly - a.monthly; });
 }
-// Salary less Maa's share and investments is the month's spending money; this month's EMIs and counted spends come
-// off it and counted money in goes back on.
+// The month starts from salary. Maa's line and the investment line take their plan (₹80,000 and ₹40,000) until more
+// than that has actually gone, net of what came back; then the actual. EMIs and fixed costs and spending come off,
+// and money in goes back on.
 function calcMonth(emisNow, spends, credits, now) {
-  var salary = 230000, maa = 80000, invest = 40000, budget = salary - maa - invest;
+  var salary = 230000, maaPlan = 80000, investPlan = 40000;
   var sum = function (list) { return Math.round(list.reduce(function (s, r) { return s + (r.monthly !== undefined ? r.monthly : r.amount); }, 0)); };
-  var emis = sum(emisNow), spent = sum(spends.filter(function (s) { return s.counted; })), received = sum(credits.filter(function (c) { return c.counted; }));
+  var on = function (list, line) { return list.filter(function (r) { return r.line === line; }); };
+  var maaNet = sum(on(spends, 'maa')) - sum(on(credits, 'maa')), investNet = sum(on(spends, 'invest')) - sum(on(credits, 'invest'));
+  var maa = Math.max(maaPlan, maaNet), invest = Math.max(investPlan, investNet), budget = salary - maa - invest;
+  var emis = sum(emisNow), spent = sum(on(spends, 'spend')), received = sum(on(credits, 'in'));
   var last = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate();
   var daysLeft = last - now.getUTCDate() + 1, left = budget - emis - spent + received;
-  return {month: now.toISOString().slice(0, 7), salary: salary, maa: maa, invest: invest, budget: budget, emis: emis, spent: spent, received: received, left: left,
+  return {month: now.toISOString().slice(0, 7), salary: salary, maaPlan: maaPlan, investPlan: investPlan, maaNet: maaNet, investNet: investNet,
+    maa: maa, invest: invest, budget: budget, emis: emis, spent: spent, received: received, left: left,
     days_left: daysLeft, per_day: left > 0 ? Math.floor(left / daysLeft) : 0};
 }
-// Everything debited and credited, the debits split by why they do or don't count as spending.
-var OUT_GROUPS = [['', 'spending'], ['card bill payment', 'card bills'], ['to Maa', 'to Maa'], ['investment', 'invested'],
-  ['EMI, counted above', 'in EMIs and fixed costs'], ['subscription, counted above', 'in EMIs and fixed costs'],
-  ["Ashish's card, counted above", 'in EMIs and fixed costs'], ['moved to EMI', 'in EMIs and fixed costs'],
-  ['to yourself', 'to yourself'], ['marked not counted', 'left out by you']];
+// Everything debited and credited this month, split by the line each one counts on.
+var OUT_LINES = [['spend', 'spending'], ['maa', 'to Maa'], ['invest', 'invested'], ['emi', 'in EMIs and fixed costs'],
+  ['internal', 'card bills and own transfers'], ['skipped', 'left out by you']];
+var IN_LINES = [['in', 'counted'], ['maa', 'from Maa'], ['invest', 'from investments'], ['internal', 'own transfers and returns'], ['skipped', 'left out by you']];
 function calcFlow(spends, credits) {
-  var parts = [], outTotal = 0, inTotal = 0, inCounted = 0, inLeft = [];
-  spends.forEach(function (s) {
-    var label = (OUT_GROUPS.filter(function (g) { return g[0] === s.why; })[0] || [0, 'other'])[1];
-    var p = parts.filter(function (x) { return x[0] === label; })[0];
-    if (p) p[1] += s.amount; else parts.push([label, s.amount]);
-    outTotal += s.amount;
-  });
-  credits.forEach(function (c) {
-    inTotal += c.amount;
-    if (c.counted) inCounted += c.amount;
-    else { var p = inLeft.filter(function (x) { return x[0] === c.why; })[0]; if (p) p[1] += c.amount; else inLeft.push([c.why, c.amount]); }
-  });
-  var order = OUT_GROUPS.map(function (g) { return g[1]; }).concat('other');
-  parts.sort(function (a, b) { return order.indexOf(a[0]) - order.indexOf(b[0]); });
-  return {inTotal: inTotal, inCounted: inCounted, inLeft: inLeft, outTotal: outTotal, out: parts};
+  var split = function (list, lines) {
+    return lines.map(function (l) { return [l[1], list.filter(function (r) { return r.line === l[0]; }).reduce(function (s, r) { return s + r.amount; }, 0)]; })
+      .filter(function (p) { return p[1] > 0; });
+  };
+  var total = function (list) { return list.reduce(function (s, r) { return s + r.amount; }, 0); };
+  var ins = split(credits, IN_LINES), counted = ins.filter(function (p) { return p[0] === 'counted'; })[0];
+  return {inTotal: total(credits), inCounted: counted ? counted[1] : 0, inParts: ins, outTotal: total(spends), out: split(spends, OUT_LINES)};
 }
 // Counted spends added up by shop, biggest first. A name that only adds words to a shorter one (Blinkit Commerce Private
 // after Blinkit) is the same shop, and a UPI payee whose handle the bank starred out joins the shop whose name ends like it.
@@ -606,7 +602,7 @@ function drawOverview() {
     ? '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5 15 14H1z" opacity=".18"/><path d="M8 1.5 15 14H1zm0 4v4m0 2v.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Over budget'
     : 'Left to spend';
   $('figure').textContent = inr(Math.abs(r.left));
-  $('perDay').textContent = over ? 'EMIs and fixed costs alone take ' + inr(r.emis) + ' of the ' + inr(r.budget) + ' budget.'
+  $('perDay').textContent = over ? 'EMIs and fixed costs alone take ' + inr(r.emis) + ' of the ' + inr(r.budget) + ' left after Maa and investments.'
     : inr(r.per_day) + ' a day for the ' + r.days_left + ' days left';
   var total = Math.max(room, r.emis + r.spent) || 1, w = function (x) { return (100 * Math.max(0, x) / total).toFixed(2) + '%'; };
   $('meter').innerHTML = '<i style="width:' + w(Math.min(r.emis, total)) + ';background:var(--emi)"></i><i style="width:' + w(r.spent) + ';background:var(--spent)"></i>';
@@ -615,14 +611,23 @@ function drawOverview() {
     (over ? '<li><i class="key-line"></i>Budget</li>' : '<li><i class="sw" style="background:var(--track)"></i>Left</li>');
   $('mark').hidden = !over;
   if (over) $('mark').style.left = w(room);
+  // A planned line says what actually went out and came back this month, and whether the net has passed the plan.
+  var total = function (list, ln) { return list.filter(function (x) { return x.line === ln; }).reduce(function (s, x) { return s + x.amount; }, 0); };
+  var line = function (ln, plan, sent, back) {
+    var o = total(v.spends, ln), b = total(v.credits, ln), net = o - b;
+    var moved = o || b ? [o ? inr(o) + ' ' + sent : '', b ? inr(b) + ' ' + back : ''].filter(Boolean).join(', ') : 'Nothing yet';
+    return moved + (net > plan ? ': ' + inr(net - plan) + ' over the ' + inr(plan) + ' plan' : ', ' + inr(plan) + ' planned');
+  };
   $('sum').innerHTML =
-    row({name: 'Monthly budget', detail: 'Salary ' + inr(r.salary) + ' less ' + inr(r.maa) + ' to Maa and ' + inr(r.invest) + ' invested', fig: inr(r.budget)}) +
+    row({name: 'Salary', detail: 'The month starts here', fig: inr(r.salary)}) +
+    row({name: 'To Maa', detail: esc(line('maa', r.maaPlan, 'sent', 'came back')), fig: '− ' + inr(r.maa), act: 'seg:all'}) +
+    row({name: 'Invested', detail: esc(line('invest', r.investPlan, 'invested', 'taken out')), fig: '− ' + inr(r.invest), act: 'seg:all'}) +
     row({name: 'EMIs and fixed costs', detail: v.emis.length + ' this month', fig: '− ' + inr(r.emis), act: 'tab:emis'}) +
     row({name: 'Spent', detail: v.spends.filter(function (s) { return s.counted; }).length + ' spends so far', fig: '− ' + inr(r.spent), act: 'tab:spends'}) +
-    (r.received || v.credits.length ? row({name: 'Came in', detail: 'Counted toward what\'s left', fig: '+ ' + inr(r.received), figCls: 'in', act: 'seg:in'}) : '') +
-    row({name: over ? 'Over budget' : 'Left to spend', fig: inr(Math.abs(r.left)), cls: 'total', figCls: over ? '' : ''});
+    row({name: 'Came in', detail: r.received ? 'Every credit counts, added back' : 'Nothing yet this month', fig: '+ ' + inr(r.received), figCls: r.received ? 'in' : '', act: 'seg:in'}) +
+    row({name: over ? 'Over budget' : 'Left to spend', fig: inr(Math.abs(r.left)), cls: 'total'});
   var f = v.flow;
-  var inDetail = f.inTotal ? (f.inCounted ? inr(f.inCounted) + ' counted' : 'Nothing counted') + f.inLeft.map(function (p) { return ', ' + inr(p[1]) + ' ' + p[0].split(',')[0].split(':')[0]; }).join('') : 'Nothing yet';
+  var inDetail = f.inParts.map(function (p) { return inr(p[1]) + ' ' + p[0]; }).join(', ') || 'Nothing yet';
   var outDetail = f.out.map(function (p) { return inr(p[1]) + ' ' + p[0]; }).join(', ') || 'Nothing yet';
   $('flow').innerHTML = row({name: 'Credited', detail: esc(inDetail), fig: '+ ' + inr(f.inTotal, true), figCls: 'in', act: 'seg:in'}) +
     row({name: 'Debited', detail: esc(outDetail), fig: inr(f.outTotal, true), act: 'seg:all'});
@@ -637,7 +642,7 @@ function drawSpends() {
     var list = v.shops.map(function (g) { return {name: nice(g.shop), amount: g.amount, sub: g.count === 1 ? '1 spend, ' + dayLabel(g.last) : g.count + ' spends, last ' + dayLabel(g.last)}; });
     body = '<div class="section-head"><h2>' + inr(v.m.spent) + ' spent</h2><button type="button" class="pill" data-add>Add</button></div>' +
       '<div class="panel">' + (list.length ? ranks(list, 'var(--spent)') : '<p class="empty">No spending yet this month.</p>') + '</div>';
-    $('spendFoot').textContent = 'Card bill payments, money to Maa, investments, and EMIs and subscriptions already in EMIs and fixed costs are left out. The Scapia business card isn\'t read. AmEx sends no alerts, so add AmEx spends by hand.';
+    $('spendFoot').textContent = 'Shops show spending. Money to Maa, investments and EMI payments count on their own lines (see Every spend). The Scapia business card isn\'t read. AmEx sends no alerts, so add AmEx spends by hand.';
   } else {
     var rows = S.seg === 'in' ? v.credits : v.spends, days = {}, order = [];
     rows.forEach(function (r) { if (!days[r.date]) { days[r.date] = []; order.push(r.date); } days[r.date].push(r); });
@@ -646,12 +651,13 @@ function drawSpends() {
         var list = days[date], tot = list.filter(function (r) { return r.counted; }).reduce(function (s, r) { return s + r.amount; }, 0);
         return '<div class="day-head"><span>' + (date === today() ? 'Today' : weekday(date) + ', ' + dayLabel(date)) + '</span><span class="num">' + (S.seg === 'in' ? '+ ' : '') + inr(tot) + '</span></div>' +
           list.map(function (r) {
-            return row({name: esc(nice(r.name)), detail: esc(r.counted ? r.card : r.card + ', ' + r.why), fig: (r.came ? '+ ' : '') + inr(r.amount, true), figCls: r.came && r.counted ? 'in' : '', off: !r.counted, act: (r.came ? 'in:' : 'out:') + r.id});
+            var out = r.line === 'internal' || r.line === 'skipped'; // only these count nowhere
+            return row({name: esc(nice(r.name)), detail: esc(r.why ? r.card + ', ' + r.why : r.card), fig: (r.came ? '+ ' : '') + inr(r.amount, true), figCls: r.came && !out ? 'in' : '', off: out, act: (r.came ? 'in:' : 'out:') + r.id});
           }).join('');
-      }).join('') : '<p class="empty">' + (S.seg === 'in' ? 'Nothing has come in this month.' : 'No spending yet this month.') + '</p>') + '</div>';
+      }).join('') : '<p class="empty">' + (S.seg === 'in' ? 'Nothing has come in this month.' : 'Nothing has gone out this month.') + '</p>') + '</div>';
     $('spendFoot').textContent = S.seg === 'in'
-      ? 'Money in is read from HDFC\'s credit alerts on …5925; card refunds and cash send no alert, so add those with Add. Money from Maa, your own accounts, salary and investments isn\'t counted. Tap a row to count it or leave it out.'
-      : 'Tap a spend to turn it into an EMI or to leave it out. Greyed rows aren\'t counted, with the reason under the name.';
+      ? 'Every credit counts: money in is added back, money from Maa or from investments counts on their lines. Your own transfers, salary and card bill payments coming back stay out. Card refunds and cash send no alert, so add those with Add.'
+      : 'Every debit counts: spending here, money to Maa, investments and EMI payments on their own lines. Greyed rows are card bill payments and your own transfers, which would count the same money twice, or ones you left out.';
   }
   $('spendBody').innerHTML = body;
 }
@@ -895,8 +901,9 @@ function act(a) {
   }
   S.picked = r;
   var acts = [];
-  if (r.counted && !r.came) acts.push({label: 'Turn into an EMI', run: function () { var from = r.date.slice(0, 7); openEmi('move', {name: nice(r.name), from: from, to: addMonths(from, 2), txn: r.id}); }});
-  acts.push(r.counted ? {label: 'Don\'t count it', run: function () { mark(true); }} : {label: 'Count it', run: function () { mark(false); }});
+  if (r.line === 'spend') acts.push({label: 'Turn into an EMI', run: function () { var from = r.date.slice(0, 7); openEmi('move', {name: nice(r.name), from: from, to: addMonths(from, 2), txn: r.id}); }});
+  var nowhere = r.line === 'internal' || r.line === 'skipped';
+  acts.push(nowhere ? {label: r.came ? 'Count it as money in' : 'Count it as spending', run: function () { mark(false); }} : {label: 'Don\'t count it', run: function () { mark(true); }});
   if (r.hand) acts.push({label: 'Remove', danger: true, run: drop});
   sheet(nice(r.name) + ', ' + (r.came ? '+ ' : '') + inr(r.amount, true) + ' on ' + dayLabel(r.date), acts);
 }
