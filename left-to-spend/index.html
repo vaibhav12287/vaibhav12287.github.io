@@ -18,10 +18,10 @@
 <style>
 /* Chart colours validated with the dataviz checker (all pairs, both modes): EMIs blue, spent amber, fixed costs teal. */
 :root{--canvas:#f3f4f6;--surface:#fff;--ink:#16191d;--ink2:#5b6470;--ink3:#8b94a0;--line:#e3e6ea;--fill:#eef0f3;
-  --accent:#1b64be;--on-accent:#fff;--accent-soft:#e7effa;--emi:#2f6fdb;--spent:#bf7413;--fixed:#0e8f73;--track:#e6e8ec;
+  --accent:#1b64be;--on-accent:#fff;--accent-soft:#e7effa;--emi:#2f6fdb;--spent:#bf7413;--fixed:#0e8f73;--context:#8a939d;--track:#e6e8ec;
   --bad:#b42318;--bad-soft:#fdecea;--good:#0d6b2e;--warn:#8a5a00;--shade:rgba(16,24,40,.32);--lift:0 10px 30px rgba(16,24,40,.16);color-scheme:light}
 @media (prefers-color-scheme:dark){:root{--canvas:#0e1012;--surface:#171a1e;--ink:#eceef1;--ink2:#a1a9b3;--ink3:#7b848e;--line:#262a30;--fill:#1f2328;
-  --accent:#4c8df0;--on-accent:#0e1012;--accent-soft:#1a2738;--emi:#5b95f0;--spent:#d18a2f;--fixed:#1aa985;--track:#2a2f35;
+  --accent:#4c8df0;--on-accent:#0e1012;--accent-soft:#1a2738;--emi:#5b95f0;--spent:#d18a2f;--fixed:#1aa985;--context:#6b7480;--track:#2a2f35;
   --bad:#ff7b72;--bad-soft:#3a1d1b;--good:#53c556;--warn:#f0c36b;--shade:rgba(0,0,0,.6);--lift:0 10px 30px rgba(0,0,0,.55);color-scheme:dark}}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--canvas);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
@@ -112,7 +112,7 @@ button.row:active,.row.tap:active{background:var(--fill)}
 .chart text{fill:var(--ink2);font-size:11px;font-family:inherit}
 .chart .hit{fill:transparent}
 .chart .hit:hover+.bar,.chart .bar.lit{opacity:.75}
-.tip{position:absolute;z-index:3;pointer-events:none;min-width:120px;padding:8px 10px;border-radius:10px;background:var(--ink);color:var(--canvas);font-size:13px;line-height:1.35;box-shadow:var(--lift);transform:translate(-50%,-100%)}
+.tip{position:absolute;z-index:3;pointer-events:none;min-width:120px;max-width:calc(100% - 8px);padding:8px 10px;border-radius:10px;background:var(--ink);color:var(--canvas);font-size:13px;line-height:1.35;box-shadow:var(--lift)}
 .tip b{display:block;font-size:15px}
 .tip .k{display:inline-block;width:10px;height:2px;margin:0 6px 3px 0;vertical-align:middle}
 .chart-note{margin:0;padding:0 16px 12px;color:var(--ink3);font-size:12px}
@@ -683,19 +683,22 @@ function barPath(x, y, w, h) { // 4px round at the data end, square at the basel
   var r = Math.min(4, w / 2, h);
   return 'M' + x + ',' + (y + h) + 'V' + (y + r) + 'Q' + x + ',' + y + ' ' + (x + r) + ',' + y + 'H' + (x + w - r) + 'Q' + (x + w) + ',' + y + ' ' + (x + w) + ',' + (y + r) + 'V' + (y + h) + 'Z';
 }
-// items: [{label, tick, parts: [{v, color, name}], tip}]; o: {height, legend}
+// items: [{tick, parts: [{v, color}], tip, table}]; o: {height, legend, grouped (parts side by side, not stacked)}
 function columnChart(host, items, o) {
-  var W = Math.max(260, host.clientWidth - 24), H = o.height || 170, L = 44, B = 22, T = 10, n = items.length;
-  var tot = function (it) { return it.parts.reduce(function (s, p) { return s + p.v; }, 0); };
+  var W = Math.max(260, host.clientWidth - 24), H = o.height || 170, L = 44, B = 22, T = 10, n = items.length, G = !!o.grouped;
+  var tot = function (it) { var v = it.parts.map(function (p) { return p.v; }); return G ? Math.max.apply(null, v.concat(0)) : v.reduce(function (s, x) { return s + x; }, 0); };
   var max = niceMax(Math.max.apply(null, items.map(tot).concat(0)));
-  var step = (W - L) / n, bw = Math.max(3, Math.min(24, step * 0.62)), y = function (v) { return T + (H - T - B) * (1 - v / max); };
+  var step = (W - L) / n, bw = G ? Math.max(3, Math.min(16, step * 0.34)) : Math.max(3, Math.min(24, step * 0.62)), y = function (v) { return T + (H - T - B) * (1 - v / max); };
   var s = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(o.label) + '"><g class="grid">';
   [0, 0.5, 1].forEach(function (f) { var yy = y(max * f).toFixed(1); s += '<line x1="' + L + '" x2="' + W + '" y1="' + yy + '" y2="' + yy + '"/><text x="' + (L - 6) + '" y="' + (+yy + 4) + '" text-anchor="end">' + short(max * f) + '</text>'; });
   s += '</g>';
   items.forEach(function (it, i) {
     var cx = L + step * i + step / 2, x = cx - bw / 2, base = 0, segs = it.parts.filter(function (p) { return p.v > 0; });
     s += '<g data-i="' + i + '">';
-    segs.forEach(function (p, j) {
+    if (G) { // side by side with a 2px surface gap
+      var x0 = cx - (it.parts.length * bw + (it.parts.length - 1) * 2) / 2;
+      it.parts.forEach(function (p, j) { var y0 = y(p.v), h = y(0) - y0; if (h > 0) s += '<path class="bar" d="' + barPath(x0 + j * (bw + 2), y0, bw, h) + '" fill="' + p.color + '"/>'; });
+    } else segs.forEach(function (p, j) {
       var y0 = y(base + p.v), h = y(base) - y0 - (j ? 2 : 0); // 2px surface gap between stacked parts
       if (h > 0) s += j === segs.length - 1 ? '<path class="bar" d="' + barPath(x, y0, bw, h) + '" fill="' + p.color + '"/>' : '<rect class="bar" x="' + x + '" y="' + y0 + '" width="' + bw + '" height="' + h + '" fill="' + p.color + '"/>';
       base += p.v;
@@ -711,12 +714,16 @@ function columnChart(host, items, o) {
     items.map(function (it) { return '<tr>' + it.table.map(function (c) { return '<td>' + esc(c) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table>';
   var chart = host.querySelector('.chart'), tip = host.querySelector('.tip'), svg = host.querySelector('svg');
   var showTip = function (g) {
-    var i = +g.dataset.i, it = items[i], box = svg.getBoundingClientRect(), sx = box.width / W;
+    var i = +g.dataset.i, it = items[i];
     host.querySelectorAll('.bar.lit').forEach(function (b) { b.classList.remove('lit'); });
     g.querySelectorAll('.bar').forEach(function (b) { b.classList.add('lit'); });
     tip.innerHTML = it.tip; tip.hidden = false;
-    var cx = (L + step * i + step / 2) * sx + svg.offsetLeft, top = y(tot(it)) * sx + svg.offsetTop - 8;
-    tip.style.left = Math.max(70, Math.min(chart.clientWidth - 70, cx)) + 'px'; tip.style.top = Math.max(48, top) + 'px';
+    // Measured against the card (an svg has no offsetLeft, which once left the tip at the card's left edge, cut off),
+    // then kept inside it: centred over the column where it fits, else against the nearer edge.
+    var cb = chart.getBoundingClientRect(), sb = svg.getBoundingClientRect(), sx = sb.width / W, sy = sb.height / H;
+    var tw = tip.offsetWidth, th = tip.offsetHeight, cw = chart.clientWidth;
+    var cx = (L + step * i + step / 2) * sx + sb.left - cb.left, top = y(tot(it)) * sy + sb.top - cb.top - th - 8;
+    tip.style.left = Math.max(4, Math.min(cw - tw - 4, cx - tw / 2)) + 'px'; tip.style.top = Math.max(4, top) + 'px';
   };
   svg.addEventListener('pointerdown', function (e) { var g = e.target.closest('g[data-i]'); if (g) showTip(g); });
   svg.addEventListener('pointermove', function (e) { if (e.pointerType === 'mouse') { var g = e.target.closest('g[data-i]'); if (g) showTip(g); } });
@@ -750,17 +757,23 @@ function drawInsights() {
   var months = [];
   for (var i = 5; i >= 1; i--) months.push(addMonths(m, -i));
   var st = S.d.store, missing = months.filter(function (x) { return !S.hist[x]; });
+  // Each month's spending beside what came in that month, so a month of big transfers out shows the money that came in for them.
+  var lineSum = function (list, ln) { return list.filter(function (r) { return r.line === ln; }).reduce(function (s, r) { return s + r.amount; }, 0); };
   var monthly = months.map(function (x) {
     var h = S.hist[x];
-    var amt = h ? calcSpends(h.alerts, st.spends, st.emis, st.skips, S.d.jarvis, x).filter(function (s) { return s.counted; }).reduce(function (s, r) { return s + r.amount; }, 0) : 0;
-    return {month: x, amount: amt, known: !!h};
-  }).concat([{month: m, amount: v.m.spent, known: true, now: true}]);
+    if (!h) return {month: x, amount: 0, came: 0, known: false};
+    return {month: x, known: true, amount: lineSum(calcSpends(h.alerts, st.spends, st.emis, st.skips, S.d.jarvis, x), 'spend'),
+      came: lineSum(calcCredits(h.credits, st.spends, st.skips, x), 'in')};
+  }).concat([{month: m, amount: v.m.spent, came: v.m.received, known: true, now: true}]);
   columnChart($('c-monthly'), monthly.map(function (x) {
-    return {tick: MON[+x.month.slice(5, 7) - 1], parts: [{v: x.amount, color: 'var(--spent)'}],
-      tip: '<b>' + (x.known ? inr(x.amount) : 'Reading…') + '</b>' + MONTHS[+x.month.slice(5, 7) - 1] + ' ' + x.month.slice(0, 4) + (x.now ? ', so far' : ''),
-      table: [MONTHS[+x.month.slice(5, 7) - 1] + ' ' + x.month.slice(0, 4), x.known ? inr(x.amount) + (x.now ? ' so far' : '') : 'reading'] };
-  }), {label: 'Spending by month', columns: ['Month', 'Spent'], height: 160,
-    note: missing.length ? 'Reading ' + missing.map(function (x) { return MON[+x.slice(5, 7) - 1]; }).join(', ') + ' from Gmail. The first time takes a few minutes a month, under Gmail\'s per-minute limit.' : 'Counted with today\'s rules. AmEx spends count only if added by hand.'});
+    var name = MONTHS[+x.month.slice(5, 7) - 1] + ' ' + x.month.slice(0, 4) + (x.now ? ', so far' : '');
+    return {tick: MON[+x.month.slice(5, 7) - 1], parts: [{v: x.amount, color: 'var(--spent)'}, {v: x.came, color: 'var(--context)'}],
+      tip: x.known ? '<b>' + inr(x.amount) + ' spent</b>+ ' + inr(x.came) + ' came in<br>' + name : '<b>Reading…</b>' + name,
+      table: [name, x.known ? inr(x.amount) : 'reading', x.known ? inr(x.came) : 'reading']};
+  }), {label: 'Spending and money in by month', columns: ['Month', 'Spent', 'Came in'], height: 170, grouped: true,
+    legend: [['Spent', 'var(--spent)'], ['Came in', 'var(--context)']],
+    note: missing.length ? 'Reading ' + missing.map(function (x) { return MON[+x.slice(5, 7) - 1]; }).join(', ') + ' from Gmail. The first time takes a few minutes a month, under Gmail\'s per-minute limit.'
+      : 'Every debit and credit that counts, money sent to people included. AmEx spends count only once added.'});
   if (missing.length) loadHistory(missing.slice().reverse()); // newest first: last month matters most
 
   var ahead = calcAhead(st.emis, S.d.jarvis, m, 12);
