@@ -406,6 +406,7 @@ function twin(r, list, days) {
     return !n || a4.slice(-n) === d4.slice(-n); // SBI statements print only the last 2 digits ("70" for 9770)
   });
 }
+var jarvisRow = function (r) { return /^(sms|st)-/.test(r.id); };
 function own(manual, keep, mail) {
   var rows = manual.filter(keep), sms = rows.filter(function (m) { return /^sms-/.test(m.id); });
   return rows.filter(function (m) {
@@ -423,7 +424,9 @@ function calcSpends(alerts, manual, emis, skips, jarvis, month, udhar) {
     .map(function (m) { return Object.assign({}, m, {card: m.card || 'Added by hand', time: m.date + 'T06:30:00Z', hand: true}); }))
     .filter(function (r) { return String(r.date).slice(0, 7) === month && Number(r.amount) > 0; })
     .map(function (r) {
-      var rule = r.hand || k.kept.has(r.id) ? null : RULES.filter(function (x) { return x[0].test(r.name); })[0];
+      // What he typed himself is his call; rows Jarvis made from an SMS or a statement are bank data and take the rules
+      // like a bank mail (an Anthropic charge by SMS is the Claude subscription already in fixed costs, 6 Dec).
+      var rule = (r.hand && !jarvisRow(r)) || k.kept.has(r.id) ? null : RULES.filter(function (x) { return x[0].test(r.name); })[0];
       var line = moved.has(r.id) ? 'emi' : k.skipped.has(r.id) ? 'skipped' : rule ? rule[2] : 'spend';
       var why = moved.has(r.id) ? 'moved to EMI' : k.skipped.has(r.id) ? 'left out by you' : rule ? rule[1] : '';
       return {id: r.id, ref: String(r.ref || ''), date: r.date, time: String(r.time), name: String(r.name), card: String(r.card || ''), amount: Number(r.amount), line: line, counted: line === 'spend', why: why, hand: !!r.hand};
@@ -439,7 +442,7 @@ function calcCredits(credits, manual, skips, month, udhar) {
     .map(function (m) { return Object.assign({}, m, {card: m.card || 'Added by hand', time: m.date + 'T06:30:00Z', hand: true}); }))
     .filter(function (r) { return String(r.date).slice(0, 7) === month && Number(r.amount) > 0; })
     .map(function (r) {
-      var rule = r.hand || k.kept.has(r.id) ? null : IN_RULES.filter(function (x) { return x[0].test(r.name); })[0];
+      var rule = (r.hand && !jarvisRow(r)) || k.kept.has(r.id) ? null : IN_RULES.filter(function (x) { return x[0].test(r.name); })[0];
       var line = k.skipped.has(r.id) ? 'skipped' : rule ? rule[2] : 'in';
       var why = k.skipped.has(r.id) ? 'left out by you' : rule ? rule[1] : /^Credit to check/.test(r.name) ? 'sender not named: check it' : '';
       return {id: r.id, ref: String(r.ref || ''), date: r.date, time: String(r.time), name: String(r.name), card: String(r.card || ''), amount: Number(r.amount), line: line, counted: line === 'in', why: why, came: true, hand: !!r.hand};
