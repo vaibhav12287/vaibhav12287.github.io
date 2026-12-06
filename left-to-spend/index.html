@@ -146,6 +146,8 @@ input:focus{outline:2px solid var(--accent);outline-offset:-1px}
 input[type=number]{-moz-appearance:textfield;appearance:textfield}
 input::-webkit-inner-spin-button,input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.check{display:flex;gap:10px;align-items:flex-start;margin:4px 0 14px;font-size:15px;color:var(--ink2)}
+.check input{flex:none;width:20px;height:20px;margin:1px 0 0;accent-color:var(--accent)}
 .two>*{min-width:0}
 .scrim{position:fixed;inset:0;z-index:24;background:var(--shade)}
 .sheet{position:fixed;left:0;right:0;bottom:0;z-index:25;max-width:600px;margin:0 auto;padding:8px 12px calc(12px + env(safe-area-inset-bottom))}
@@ -225,7 +227,7 @@ input::-webkit-inner-spin-button,input::-webkit-outer-spin-button{-webkit-appear
     <div class="section">
       <div class="section-head"><h2>Money this month</h2></div>
       <div class="panel" id="flow"></div>
-      <p class="foot">Every debit and credit counts on one line: spending, Maa's, investments, or EMIs and fixed costs. Only card bill payments, your own transfers and salary stay out, since each would count the same money twice.</p>
+      <p class="foot">Every debit and credit counts on one line: spending, Maa's, investments, EMIs and fixed costs, or udhar. Only card bill payments, your own transfers and salary stay out, since each would count the same money twice.</p>
     </div>
     <div class="section">
       <div class="section-head"><h2>Where it went</h2><button type="button" class="link" data-go="spends">All spends</button></div>
@@ -245,6 +247,13 @@ input::-webkit-inner-spin-button,input::-webkit-outer-spin-button{-webkit-appear
     <div class="section" id="emiBody"></div>
     <div class="section"><button type="button" class="btn wide" id="addEmi">Add an EMI or fixed cost</button></div>
     <p class="foot">Rows from a bank's EMI letter come from Jarvis and can't be edited here. Tap any other row to change it.</p>
+  </section>
+
+  <!-- Udhar -->
+  <section id="v-udhar" hidden>
+    <div id="udharBody"></div>
+    <div class="section"><button type="button" class="btn wide" id="addUdhar">Add udhar</button></div>
+    <p class="foot" id="udharFoot"></p>
   </section>
 
   <!-- Insights -->
@@ -279,6 +288,7 @@ input::-webkit-inner-spin-button,input::-webkit-outer-spin-button{-webkit-appear
   <button type="button" data-tab="overview" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11l8-6 8 6v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>Overview</button>
   <button type="button" data-tab="spends"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 7h11M8 12h11M8 17h11"/><circle cx="4.5" cy="7" r=".6" fill="currentColor"/><circle cx="4.5" cy="12" r=".6" fill="currentColor"/><circle cx="4.5" cy="17" r=".6" fill="currentColor"/></svg>Spends</button>
   <button type="button" data-tab="emis"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>EMIs</button>
+  <button type="button" data-tab="udhar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h14l-3.5-3.5M20 16H6l3.5 3.5"/></svg>Udhar</button>
   <button type="button" data-tab="insights"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 20V12M10 20V6M15 20v-9M20 20V9"/></svg>Insights</button>
 </nav>
 
@@ -303,6 +313,25 @@ input::-webkit-inner-spin-button,input::-webkit-outer-spin-button{-webkit-appear
   </form>
 </div>
 
+<div class="page" id="p-udhar" hidden role="dialog" aria-modal="true" aria-labelledby="udharTitle">
+  <div class="page-bar"><button type="button" class="link" data-close>Cancel</button><h2 id="udharTitle">Add udhar</h2><button type="button" class="link go" id="udharSave">Save</button></div>
+  <form class="page-body" id="udharForm" novalidate>
+    <div class="field"><span>Person</span><div id="whoBox"></div></div>
+    <label class="field" id="newWho" hidden><span>Their name</span><input name="who" maxlength="60" autocomplete="off" placeholder="Name"></label>
+    <div class="field"><span>What happened</span><div class="seg" id="kindSeg"></div></div>
+    <div class="two"><label class="field"><span>Amount (₹)</span><input name="amount" type="number" min="1" step="0.01" inputmode="decimal"></label><div class="field"><span>Date</span><div id="udharDay"></div></div></div>
+    <label class="field"><span>Note</span><input name="note" maxlength="300" autocomplete="off" placeholder="Optional"></label>
+    <label class="check" id="budgetRow"><input type="checkbox" name="budget"><span>This moved money this month that the app can't see, so count it in the budget</span></label>
+    <p class="foot" id="udharHint" style="margin:0 0 14px"></p>
+    <button type="button" class="btn wide danger" id="udharRemove" hidden>Remove this entry</button>
+    <button type="submit" hidden></button>
+  </form>
+</div>
+<div class="page" id="p-person" hidden role="dialog" aria-modal="true" aria-labelledby="personTitle">
+  <div class="page-bar"><button type="button" class="link" data-close>Back</button><h2 id="personTitle"></h2><button type="button" class="link go" id="personAdd">Add</button></div>
+  <div class="page-body" id="personBody"></div>
+</div>
+
 <div class="scrim" id="scrim" hidden></div>
 <div class="sheet" id="sheet" role="dialog" aria-modal="true" hidden>
   <div class="panel" id="sheetActs"></div>
@@ -315,7 +344,7 @@ var EXEC = 'https://script.google.com/macros/s/AKfycbz4HJjnDDcxHyLIhDblMJzAJIFf7
 var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 var WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-var S = {keys: [], key: '', d: null, at: 0, tab: 'overview', seg: 'shops', picked: null, editing: null, draft: null, txn: '', dir: '', loading: false, view: null, hist: {}, histBusy: false};
+var S = {keys: [], key: '', d: null, at: 0, tab: 'overview', seg: 'shops', picked: null, editing: null, draft: null, txn: '', dir: '', loading: false, view: null, hist: {}, histBusy: false, person: '', ujob: null};
 var $ = function (id) { return document.getElementById(id); };
 var esc = function (s) { return String(s).replace(/[&<>"']/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]; }); };
 var istOf = function (ms) { return new Date(ms + 19800000); };
@@ -386,7 +415,7 @@ function own(manual, keep, mail) {
   });
 }
 // Card alerts and spends added by hand in this month, each counted or not, with the reason.
-function calcSpends(alerts, manual, emis, skips, jarvis, month) {
+function calcSpends(alerts, manual, emis, skips, jarvis, month, udhar) {
   var moved = new Set(emis.filter(function (e) { return e.txn && e.removed !== true; }).map(function (e) { return e.txn; })
     .concat(jarvis.map(function (j) { return j.txn; }).filter(Boolean)));
   var k = sets(skips);
@@ -397,12 +426,14 @@ function calcSpends(alerts, manual, emis, skips, jarvis, month) {
       var rule = r.hand || k.kept.has(r.id) ? null : RULES.filter(function (x) { return x[0].test(r.name); })[0];
       var line = moved.has(r.id) ? 'emi' : k.skipped.has(r.id) ? 'skipped' : rule ? rule[2] : 'spend';
       var why = moved.has(r.id) ? 'moved to EMI' : k.skipped.has(r.id) ? 'left out by you' : rule ? rule[1] : '';
-      return {id: r.id, date: r.date, time: String(r.time), name: String(r.name), card: String(r.card || ''), amount: Number(r.amount), line: line, counted: line === 'spend', why: why, hand: !!r.hand};
+      return {id: r.id, ref: String(r.ref || ''), date: r.date, time: String(r.time), name: String(r.name), card: String(r.card || ''), amount: Number(r.amount), line: line, counted: line === 'spend', why: why, hand: !!r.hand};
     })
+    .reduce(function (out, r) { return out.concat(withUdhar(r, tagsOf(udhar), {spend: true, skipped: true})); }, [])
+    .concat(handUdhar(udhar, month, true))
     .sort(function (a, b) { return b.time.localeCompare(a.time); });
 }
 // Money that came in this month (bank credits and what he added by hand), each counted or not, with the reason.
-function calcCredits(credits, manual, skips, month) {
+function calcCredits(credits, manual, skips, month, udhar) {
   var k = sets(skips);
   return credits.concat(own(manual, handIn, credits)
     .map(function (m) { return Object.assign({}, m, {card: m.card || 'Added by hand', time: m.date + 'T06:30:00Z', hand: true}); }))
@@ -411,9 +442,62 @@ function calcCredits(credits, manual, skips, month) {
       var rule = r.hand || k.kept.has(r.id) ? null : IN_RULES.filter(function (x) { return x[0].test(r.name); })[0];
       var line = k.skipped.has(r.id) ? 'skipped' : rule ? rule[2] : 'in';
       var why = k.skipped.has(r.id) ? 'left out by you' : rule ? rule[1] : /^Credit to check/.test(r.name) ? 'sender not named: check it' : '';
-      return {id: r.id, date: r.date, time: String(r.time), name: String(r.name), card: String(r.card || ''), amount: Number(r.amount), line: line, counted: line === 'in', why: why, came: true, hand: !!r.hand};
+      return {id: r.id, ref: String(r.ref || ''), date: r.date, time: String(r.time), name: String(r.name), card: String(r.card || ''), amount: Number(r.amount), line: line, counted: line === 'in', why: why, came: true, hand: !!r.hand};
     })
+    .reduce(function (out, r) { return out.concat(withUdhar(r, tagsOf(udhar), {in: true, skipped: true})); }, [])
+    .concat(handUdhar(udhar, month, false))
     .sort(function (a, b) { return b.time.localeCompare(a.time); });
+}
+// ---- Udhar: money lent to or borrowed from people (his ask, 2026-12-06: "keep it separate"). It is never spending or
+// income: a bank payment tagged as udhar leaves Spent or Came in for its own line, so the month's left doesn't change,
+// only where it shows. Lent and paid back are money out to a person; borrowed and got back money in from one.
+var OUT_KINDS = {lent: true, paid_back: true};
+var KIND_LABEL = {lent: 'You lent', borrowed: 'You borrowed', got_back: 'Paid you back', paid_back: 'You paid back'};
+function tagsOf(udhar) { return (udhar || []).filter(function (u) { return u.removed !== true && u.txn; }); }
+// A tag finds its row by the row's id or its bank reference (which copy of a twice-mailed payment shows can change).
+// Only a row on spending, money in, or left out by him can be udhar: Maa's line, investments, EMIs and his own
+// transfers keep theirs. The tagged part moves to the udhar line; the rest, if any, stays where it was.
+function withUdhar(r, tags, open) {
+  var t = tags.filter(function (u) { return u.txn === r.id || (u.ref && r.ref && u.ref === r.ref); });
+  if (!t.length || !open[r.line]) return [r];
+  var amt = Math.min(r.amount, t.reduce(function (s, u) { return s + Number(u.amount); }, 0));
+  var part = Object.assign({}, r, {id: r.id + '~u', amount: amt, line: 'udhar', counted: false, why: 'udhar', udhar: t[0].id, pid: t[0].pid, ukind: t[0].kind});
+  return r.amount - amt < 0.5 ? [part] : [part, Object.assign({}, r, {amount: Math.round((r.amount - amt) * 100) / 100})];
+}
+// Udhar added by hand counts in its month only when he says it moved money the app can't see (budget: true); opening
+// balances and cash from an ATM withdrawal already counted as spending don't.
+function handUdhar(udhar, month, out) {
+  return (udhar || []).filter(function (u) {
+    return u.removed !== true && !u.txn && u.budget === true && String(u.date).slice(0, 7) === month && !!OUT_KINDS[u.kind] === out;
+  }).map(function (u) {
+    return {id: 'u~' + u.id, ref: '', date: u.date, time: u.date + 'T06:30:00Z', name: 'Udhar', card: 'Added by hand', amount: Number(u.amount),
+      line: 'udhar', counted: false, why: 'udhar', came: !out, hand: true, udhar: u.id, pid: u.pid, ukind: u.kind};
+  });
+}
+// Who owes whom, over every month: each udhar entry plus each Splitwise friend's balance there. Above zero they owe
+// him, below zero he owes them; the two totals are added up apart, never netted between people.
+function calcUdhar(people, udhar, splitwise) {
+  var map = new Map();
+  var get = function (pid, name) {
+    if (!map.has(pid)) map.set(pid, {pid: pid, name: name, sw: null, out: 0, back: 0, entries: [], last: ''});
+    return map.get(pid);
+  };
+  (people || []).filter(function (x) { return x.removed !== true; }).forEach(function (x) { get(x.id, String(x.name)); });
+  ((splitwise && splitwise.friends) || []).forEach(function (f) { get('sw-' + f.id, String(f.name)).sw = Number(f.balance); });
+  (udhar || []).filter(function (u) { return u.removed !== true && map.has(u.pid); }).forEach(function (u) {
+    var x = map.get(u.pid);
+    if (OUT_KINDS[u.kind]) x.out += Number(u.amount); else x.back += Number(u.amount);
+    x.entries.push(u);
+    if (String(u.date) > x.last) x.last = String(u.date);
+  });
+  var list = Array.from(map.values()).map(function (x) {
+    x.net = Math.round(((x.sw || 0) + x.out - x.back) * 100) / 100;
+    x.entries.sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
+    return x;
+  }).filter(function (x) { return x.net !== 0 || x.entries.length; })
+    .sort(function (a, b) { return (b.net > 0) - (a.net > 0) || (a.net === 0) - (b.net === 0) || Math.abs(b.net) - Math.abs(a.net); });
+  return {people: list, owedToYou: list.reduce(function (s, x) { return s + Math.max(0, x.net); }, 0),
+    youOwe: list.reduce(function (s, x) { return s + Math.max(0, -x.net); }, 0), splitwiseAt: splitwise ? splitwise.at : ''};
 }
 // EMIs whose first month is on or before this month and last month on or after it. A saved EMI gives way to Jarvis's
 // schedule for the same loan, or for the same purchase (its txn).
@@ -438,16 +522,18 @@ function calcMonth(emisNow, spends, credits, now) {
   var maaNet = sum(on(spends, 'maa')) - sum(on(credits, 'maa')), investNet = sum(on(spends, 'invest')) - sum(on(credits, 'invest'));
   var maa = Math.max(maaPlan, maaNet), invest = Math.max(investPlan, investNet), budget = salary - maa - invest;
   var emis = sum(emisNow), spent = sum(on(spends, 'spend')), received = sum(on(credits, 'in'));
+  var udharOut = sum(on(spends, 'udhar')), udharIn = sum(on(credits, 'udhar'));
+  var borrowed = sum(on(credits, 'udhar').filter(function (r) { return r.ukind === 'borrowed'; }));
   var last = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate();
-  var daysLeft = last - now.getUTCDate() + 1, left = budget - emis - spent + received;
+  var daysLeft = last - now.getUTCDate() + 1, left = budget - emis - spent + received - udharOut + udharIn;
   return {month: now.toISOString().slice(0, 7), salary: salary, maaPlan: maaPlan, investPlan: investPlan, maaNet: maaNet, investNet: investNet,
-    maa: maa, invest: invest, budget: budget, emis: emis, spent: spent, received: received, left: left,
+    maa: maa, invest: invest, budget: budget, emis: emis, spent: spent, received: received, udharOut: udharOut, udharIn: udharIn, borrowed: borrowed, left: left,
     days_left: daysLeft, per_day: left > 0 ? Math.floor(left / daysLeft) : 0};
 }
 // Everything debited and credited this month, split by the line each one counts on.
-var OUT_LINES = [['spend', 'spending'], ['maa', 'to Maa'], ['invest', 'invested'], ['emi', 'in EMIs and fixed costs'],
+var OUT_LINES = [['spend', 'spending'], ['maa', 'to Maa'], ['invest', 'invested'], ['emi', 'in EMIs and fixed costs'], ['udhar', 'udhar given or paid back'],
   ['internal', 'card bills and own transfers'], ['skipped', 'left out by you']];
-var IN_LINES = [['in', 'counted'], ['maa', 'from Maa'], ['invest', 'from investments'], ['internal', 'own transfers and returns'], ['skipped', 'left out by you']];
+var IN_LINES = [['in', 'counted'], ['maa', 'from Maa'], ['invest', 'from investments'], ['udhar', 'udhar borrowed or got back'], ['internal', 'own transfers and returns'], ['skipped', 'left out by you']];
 function calcFlow(spends, credits) {
   var split = function (list, lines) {
     return lines.map(function (l) { return [l[1], list.filter(function (r) { return r.line === l[0]; }).reduce(function (s, r) { return s + r.amount; }, 0)]; })
@@ -600,32 +686,33 @@ function ranks(list, color, max) {
 function compute() {
   var d = S.d, month = snapMonth(), st = d.store;
   var now = month === thisMonth() ? istNow() : new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0, 12));
-  var spends = calcSpends(d.alerts, st.spends, st.emis, st.skips, d.jarvis, month);
-  var credits = calcCredits(d.credits || [], st.spends, st.skips, month);
+  var spends = calcSpends(d.alerts, st.spends, st.emis, st.skips, d.jarvis, month, st.udhar);
+  var credits = calcCredits(d.credits || [], st.spends, st.skips, month, st.udhar);
   var emisNow = calcEmis(st.emis, d.jarvis, month);
-  return {month: month, now: now, spends: spends, credits: credits, emis: emisNow, m: calcMonth(emisNow, spends, credits, now), flow: calcFlow(spends, credits), shops: calcShops(spends)};
+  return {month: month, now: now, spends: spends, credits: credits, emis: emisNow, m: calcMonth(emisNow, spends, credits, now), flow: calcFlow(spends, credits), shops: calcShops(spends),
+    udhar: calcUdhar(st.people, st.udhar, st.splitwise)};
 }
 function render() {
   if (!S.d) return;
   S.view = compute();
   $('wait').hidden = true; $('fail').hidden = true; $('gate').hidden = true; $('tabs').hidden = false;
-  ['overview', 'spends', 'emis', 'insights'].forEach(function (t) { $('v-' + t).hidden = t !== S.tab; });
+  ['overview', 'spends', 'emis', 'udhar', 'insights'].forEach(function (t) { $('v-' + t).hidden = t !== S.tab; });
   document.querySelectorAll('#tabs button').forEach(function (b) { var on = b.dataset.tab === S.tab; b.classList.toggle('on', on); b.setAttribute('aria-current', on ? 'page' : 'false'); });
-  $('title').textContent = {overview: MONTHS[+S.view.month.slice(5, 7) - 1], spends: 'Spends', emis: 'EMIs and fixed costs', insights: 'Insights'}[S.tab];
+  $('title').textContent = {overview: MONTHS[+S.view.month.slice(5, 7) - 1], spends: 'Spends', emis: 'EMIs and fixed costs', udhar: 'Udhar', insights: 'Insights'}[S.tab];
   $('trunc').hidden = !S.d.truncated;
-  ({overview: drawOverview, spends: drawSpends, emis: drawEmis, insights: drawInsights})[S.tab]();
+  ({overview: drawOverview, spends: drawSpends, emis: drawEmis, udhar: drawUdhar, insights: drawInsights})[S.tab]();
   stamp();
 }
 
 function drawOverview() {
-  var v = S.view, r = v.m, over = r.left < 0, room = r.budget + r.received;
+  var v = S.view, r = v.m, over = r.left < 0, room = r.budget + r.received + r.udharIn - r.udharOut;
   $('hero').classList.toggle('over', over);
   $('heroLabel').innerHTML = over
     ? '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5 15 14H1z" opacity=".18"/><path d="M8 1.5 15 14H1zm0 4v4m0 2v.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Over budget'
     : 'Left to spend';
   $('figure').textContent = inr(Math.abs(r.left));
   $('perDay').textContent = over ? 'EMIs and fixed costs alone take ' + inr(r.emis) + ' of the ' + inr(r.budget) + ' left after Maa and investments.'
-    : inr(r.per_day) + ' a day for the ' + r.days_left + ' days left';
+    : inr(r.per_day) + ' a day for the ' + r.days_left + ' days left' + (r.borrowed ? ', counting ' + inr(r.borrowed) + ' you borrowed' : '');
   var total = Math.max(room, r.emis + r.spent) || 1, w = function (x) { return (100 * Math.max(0, x) / total).toFixed(2) + '%'; };
   $('meter').innerHTML = '<i style="width:' + w(Math.min(r.emis, total)) + ';background:var(--emi)"></i><i style="width:' + w(r.spent) + ';background:var(--spent)"></i>';
   $('meter').setAttribute('aria-label', 'EMIs and fixed costs ' + inr(r.emis) + ', spent ' + inr(r.spent) + ', budget ' + inr(room));
@@ -646,6 +733,8 @@ function drawOverview() {
     row({name: 'Invested', detail: esc(line('invest', r.investPlan, 'invested', 'taken out')), fig: '− ' + inr(r.invest), act: 'seg:all'}) +
     row({name: 'EMIs and fixed costs', detail: v.emis.length + ' this month', fig: '− ' + inr(r.emis), act: 'tab:emis'}) +
     row({name: 'Spent', detail: v.spends.filter(function (s) { return s.counted; }).length + ' spends so far', fig: '− ' + inr(r.spent), act: 'tab:spends'}) +
+    (r.udharOut || r.udharIn ? row({name: 'Udhar', detail: esc([r.udharOut ? inr(r.udharOut) + ' given or paid back' : '', r.udharIn ? inr(r.udharIn) + ' borrowed or got back' : ''].filter(Boolean).join(', ')),
+      fig: (r.udharOut >= r.udharIn ? '− ' : '+ ') + inr(Math.abs(r.udharOut - r.udharIn)), figCls: r.udharIn > r.udharOut ? 'in' : '', act: 'tab:udhar'}) : '') +
     row({name: 'Came in', detail: r.received ? 'Every credit counts, added back' : 'Nothing yet this month', fig: '+ ' + inr(r.received), figCls: r.received ? 'in' : '', act: 'seg:in'}) +
     row({name: over ? 'Over budget' : 'Left to spend', fig: inr(Math.abs(r.left)), cls: 'total'});
   var f = v.flow;
@@ -674,7 +763,8 @@ function drawSpends() {
         return '<div class="day-head"><span>' + (date === today() ? 'Today' : weekday(date) + ', ' + dayLabel(date)) + '</span><span class="num">' + (S.seg === 'in' ? '+ ' : '') + inr(tot) + '</span></div>' +
           list.map(function (r) {
             var out = r.line === 'internal' || r.line === 'skipped'; // only these count nowhere
-            return row({name: esc(nice(r.name)), detail: esc(r.why ? r.card + ', ' + r.why : r.card), fig: (r.came ? '+ ' : '') + inr(r.amount, true), figCls: r.came && !out ? 'in' : '', off: out, act: (r.came ? 'in:' : 'out:') + r.id});
+            var why = r.line === 'udhar' ? KIND_LABEL[r.ukind].toLowerCase() + ', udhar with ' + who(r.pid) : r.why;
+            return row({name: esc(r.hand && r.udhar ? 'Udhar with ' + who(r.pid) : nice(r.name)), detail: esc(why ? r.card + ', ' + why : r.card), fig: (r.came ? '+ ' : '') + inr(r.amount, true), figCls: r.came && !out ? 'in' : '', off: out, act: (r.came ? 'in:' : 'out:') + r.id});
           }).join('');
       }).join('') : '<p class="empty">' + (S.seg === 'in' ? 'Nothing has come in this month.' : 'Nothing has gone out this month.') + '</p>') + '</div>';
     $('spendFoot').textContent = S.seg === 'in'
@@ -682,6 +772,23 @@ function drawSpends() {
       : 'Every debit counts: spending here, money to Maa, investments and EMI payments on their own lines. Greyed rows are card bill payments and your own transfers, which would count the same money twice, or ones you left out.';
   }
   $('spendBody').innerHTML = body;
+}
+
+function who(pid) { var x = S.view && S.view.udhar.people.filter(function (p) { return p.pid === pid; })[0]; return x ? x.name : 'someone'; }
+function drawUdhar() {
+  var u = S.view.udhar, owe = u.people.filter(function (p) { return p.net > 0; }), mine = u.people.filter(function (p) { return p.net < 0; });
+  var count = function (l) { return l.length === 1 ? '1 person' : l.length + ' people'; };
+  var list = u.people.map(function (p) {
+    var state = p.net > 0 ? 'Owes you' : p.net < 0 ? 'You owe' : 'Settled';
+    var src = [p.sw !== null ? 'Splitwise' : '', p.entries.length ? p.entries.length + (p.entries.length === 1 ? ' entry here' : ' entries here') : ''].filter(Boolean).join(' and ');
+    return row({name: esc(p.name), detail: esc(state + (src ? ', from ' + src : '')), fig: inr(Math.abs(p.net), true), figCls: p.net > 0 ? 'in' : '', off: p.net === 0, act: 'person:' + p.pid});
+  }).join('');
+  $('udharBody').innerHTML = '<div class="section"><div class="panel">' +
+    row({name: 'People owe you', detail: owe.length ? count(owe) : 'Nobody', fig: inr(u.owedToYou, true), figCls: u.owedToYou ? 'in' : ''}) +
+    row({name: 'You owe', detail: mine.length ? count(mine) : 'Nobody', fig: inr(u.youOwe, true)}) + '</div></div>' +
+    '<div class="section"><div class="section-head"><h2>People</h2></div><div class="panel">' + (list || '<p class="empty">No udhar yet. Add what someone owes you, or what you owe.</p>') + '</div></div>';
+  $('udharFoot').textContent = 'Udhar isn\'t spending or income. Tap a payment in Spends and choose This is udhar: it moves to its own line, so Spent and Came in stay true. ' +
+    (u.splitwiseAt ? 'Splitwise balances as of ' + u.splitwiseAt + '; what you add here counts on top of them.' : '');
 }
 
 function drawEmis() {
@@ -786,8 +893,8 @@ function drawInsights() {
   var monthly = months.map(function (x) {
     var h = S.hist[x];
     if (!h) return {month: x, amount: 0, came: 0, known: false};
-    return {month: x, known: true, amount: lineSum(calcSpends(h.alerts, st.spends, st.emis, st.skips, S.d.jarvis, x), 'spend'),
-      came: lineSum(calcCredits(h.credits, st.spends, st.skips, x), 'in')};
+    return {month: x, known: true, amount: lineSum(calcSpends(h.alerts, st.spends, st.emis, st.skips, S.d.jarvis, x, st.udhar), 'spend'),
+      came: lineSum(calcCredits(h.credits, st.spends, st.skips, x, st.udhar), 'in')};
   }).concat([{month: m, amount: v.m.spent, came: v.m.received, known: true, now: true}]);
   columnChart($('c-monthly'), monthly.map(function (x) {
     var name = MONTHS[+x.month.slice(5, 7) - 1] + ' ' + x.month.slice(0, 4) + (x.now ? ', so far' : '');
@@ -892,6 +999,7 @@ document.addEventListener('click', function (e) {
     ddShow(dd, false);
     dd.querySelector('input').value = o.dataset.v; dd.querySelector('.dd-b span').textContent = o.textContent;
     dd.querySelectorAll('.dd-o').forEach(function (x) { x.classList.toggle('on', x === o); x.setAttribute('aria-selected', String(x === o)); });
+    dd.dispatchEvent(new Event('pick', {bubbles: true}));
     return;
   }
   var tb = t.closest('[data-table]');
@@ -910,7 +1018,7 @@ document.addEventListener('click', function (e) {
 function go(tab, seg) { S.tab = tab; if (seg) S.seg = seg; closeAll(); render(); window.scrollTo(0, 0); }
 
 // ---------- actions: a sheet of choices per row, full pages for adding and editing ----------
-function closeAll() { ['sheet', 'scrim', 'p-spend', 'p-emi'].forEach(function (id) { $(id).hidden = true; }); }
+function closeAll() { ['sheet', 'scrim', 'p-spend', 'p-emi', 'p-udhar', 'p-person'].forEach(function (id) { $(id).hidden = true; }); }
 function sheet(title, acts) {
   closeAll();
   $('sheetActs').innerHTML = (title ? '<p class="what">' + esc(title) + '</p>' : '') + acts.map(function (a, i) {
@@ -929,8 +1037,11 @@ function act(a) {
     if (doc) openEmi('edit', doc);
     return;
   }
+  if (kind === 'person') return openPerson(id);
+  if (kind === 'udhar') { var ue = (S.d.store.udhar || []).filter(function (x) { return x.id === id; })[0]; if (ue) openUdhar('edit', ue); return; }
   var r = (kind === 'in' ? S.view.credits : S.view.spends).filter(function (x) { return x.id === id; })[0];
   if (!r) return;
+  if (r.line === 'udhar') { var ut = (S.d.store.udhar || []).filter(function (x) { return x.id === r.udhar; })[0]; if (ut) openUdhar('edit', ut); return; }
   if (r.why === 'moved to EMI') {
     var e = S.d.store.emis.filter(function (x) { return x.txn === r.id && x.removed !== true; })[0];
     if (e) openEmi('edit', e);
@@ -939,6 +1050,7 @@ function act(a) {
   S.picked = r;
   var acts = [];
   if (r.line === 'spend') acts.push({label: 'Turn into an EMI', run: function () { var from = r.date.slice(0, 7); openEmi('move', {name: nice(r.name), from: from, to: addMonths(from, 2), txn: r.id}); }});
+  if (r.line === 'spend' || r.line === 'in' || r.line === 'skipped') acts.push({label: 'This is udhar', run: function () { openUdhar('txn', r); }});
   var nowhere = r.line === 'internal' || r.line === 'skipped';
   acts.push(nowhere ? {label: r.came ? 'Count it as money in' : 'Count it as spending', run: function () { mark(false); }} : {label: 'Don\'t count it', run: function () { mark(true); }});
   if (r.hand) acts.push({label: 'Remove', danger: true, run: drop});
@@ -1023,12 +1135,86 @@ $('emiRemove').onclick = function () { save('saveEmi', {id: S.editing.id, v: S.e
 $('addEmi').onclick = function () { openEmi('new', {}); };
 $('rl').onclick = function () { load(); };
 
+// ---------- udhar: add, tag a payment, edit; a person's history ----------
+// Who a bank payment is with: a known person whose every name word is in the payee's name, else a new one named after it.
+function guessWho(name) {
+  var words = function (s) { return String(s).toLowerCase().replace(/[^a-z ]+/g, ' ').split(/\s+/).filter(Boolean); };
+  var have = words(name), hit = S.view.udhar.people.concat((S.d.store.people || []).map(function (x) { return {pid: x.id, name: x.name}; }))
+    .filter(function (p) { var w = words(p.name); return w.length && w.every(function (x) { return have.indexOf(x) >= 0; }); })[0];
+  return hit ? {pid: hit.pid} : {name: nice(String(name).replace(/^(UPI|IMPS|NEFT|Sender:?)\s+/i, '').replace(/\s*\(.*$/, '').replace(/\S+@\S+/, '').trim())};
+}
+function openUdhar(mode, src) {
+  closeAll();
+  var f = $('udharForm'), txn = mode === 'txn' ? src : null, e = mode === 'edit' ? src : null;
+  f.reset();
+  var tied = !!(txn || (e && e.txn)), out = txn ? !txn.came : e ? !!OUT_KINDS[e.kind] : null;
+  S.ujob = {mode: mode, e: e, txn: txn};
+  S.draft = e ? null : rid('u-');
+  var guess = txn ? guessWho(txn.name) : {pid: e ? e.pid : src && src.pid || ''};
+  var opts = S.view.udhar.people.map(function (p) { return [p.pid, p.name]; });
+  (S.d.store.people || []).forEach(function (x) { if (x.removed !== true && !opts.some(function (o) { return o[0] === x.id; })) opts.push([x.id, x.name]); });
+  opts.sort(function (a, b) { return a[1].localeCompare(b[1]); });
+  $('whoBox').innerHTML = pickBox('pid', [['', 'New person…']].concat(opts), guess.pid || '');
+  f.elements.who.value = guess.name || '';
+  $('newWho').hidden = !!guess.pid;
+  var kinds = out === true ? ['lent', 'paid_back'] : out === false ? ['got_back', 'borrowed'] : ['lent', 'borrowed', 'got_back', 'paid_back'];
+  var on = e ? e.kind : kinds[0];
+  $('kindSeg').innerHTML = kinds.map(function (k) { return '<button type="button" data-k="' + k + '"' + (k === on ? ' class="on"' : '') + '>' + {lent: 'Lent', borrowed: 'Borrowed', got_back: 'Got back', paid_back: 'Paid back'}[k] + '</button>'; }).join('');
+  f.elements.amount.value = e ? e.amount : txn ? txn.amount : '';
+  var day = e ? e.date : txn ? txn.date : today();
+  $('udharDay').innerHTML = tied ? '<p style="margin:12px 0 0;font-size:17px">' + esc(dayLabel(day)) + '</p><input type="hidden" name="date" value="' + day + '">'
+    : dateBox('date', day, addMonths(thisMonth(), -60) + '-01', today());
+  f.elements.note.value = e && e.note ? e.note : '';
+  f.elements.budget.checked = !!(e && e.budget);
+  $('budgetRow').hidden = tied;
+  $('udharHint').textContent = tied ? 'This payment moves to the udhar line: Spent or Came in drops by it, and what is left this month stays the same.'
+    : 'Only who owes whom changes. Tick the box only if this money moved this month through an account or cash the app can\'t see.';
+  $('udharTitle').textContent = e ? 'Edit udhar' : tied ? 'This is udhar' : 'Add udhar';
+  $('udharRemove').hidden = !e;
+  $('p-udhar').hidden = false;
+}
+$('whoBox').addEventListener('pick', function () { $('newWho').hidden = !!$('udharForm').elements.pid.value; if (!$('newWho').hidden) $('udharForm').elements.who.focus(); });
+$('kindSeg').onclick = function (ev) { var b = ev.target.closest('button'); if (b) this.querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x === b); }); };
+function saveUdhar() {
+  var el = $('udharForm').elements, j = S.ujob, amount = Number(el.amount.value), pid = el.pid.value, name = el.who.value.trim();
+  var limit = j.txn ? j.txn.amount : Infinity; // a tag can't be more than its payment
+  if (!pid && !name) return el.who.focus();
+  if (!(amount > 0) || amount > limit + 0.005) { toast(amount > limit ? 'That is more than the payment' : 'Enter the amount'); return el.amount.focus(); }
+  var row = Object.assign(j.e ? bare(j.e) : {}, {pid: pid || rid('p-'), kind: $('kindSeg').querySelector('.on').dataset.k, amount: amount, date: el.date.value, note: el.note.value.trim()});
+  if (!row.note) delete row.note;
+  if (j.txn) { row.txn = j.txn.id; if (j.txn.ref) row.ref = j.txn.ref; }
+  if (!(j.txn || (j.e && j.e.txn))) { if (el.budget.checked) row.budget = true; else delete row.budget; }
+  var data = {id: j.e ? j.e.id : S.draft, v: j.e ? j.e.v || 0 : 0, row: row};
+  if (!pid) data.person = {name: name};
+  save('saveUdhar', data);
+}
+$('udharSave').onclick = saveUdhar;
+$('udharForm').onsubmit = function (ev) { ev.preventDefault(); saveUdhar(); };
+$('udharRemove').onclick = function () { var e = S.ujob.e; save('saveUdhar', {id: e.id, v: e.v || 0, row: Object.assign(bare(e), {removed: true})}); };
+$('addUdhar').onclick = function () { openUdhar('new', {}); };
+function openPerson(pid) {
+  closeAll();
+  var p = S.view.udhar.people.filter(function (x) { return x.pid === pid; })[0];
+  if (!p) return;
+  S.person = pid;
+  $('personTitle').textContent = p.name;
+  var state = p.net > 0 ? 'Owes you' : p.net < 0 ? 'You owe' : 'Settled';
+  $('personBody').innerHTML = '<div class="panel">' + row({name: esc(state), fig: inr(Math.abs(p.net), true), figCls: p.net > 0 ? 'in' : '', cls: 'total'}) +
+    (p.sw !== null ? row({name: 'On Splitwise', detail: esc((p.sw > 0 ? 'Owes you' : p.sw < 0 ? 'You owe' : 'Settled') + (S.view.udhar.splitwiseAt ? ', as of ' + S.view.udhar.splitwiseAt : '')), fig: inr(Math.abs(p.sw), true), figCls: p.sw > 0 ? 'in' : ''}) : '') +
+    p.entries.map(function (e) {
+      return row({name: esc(KIND_LABEL[e.kind]), detail: esc(dayLabel(e.date) + ' ' + e.date.slice(0, 4) + (e.note ? ', ' + e.note : '') + (e.txn ? ', a bank payment' : e.budget ? ', counted in that month' : '')),
+        fig: (OUT_KINDS[e.kind] ? '' : '+ ') + inr(e.amount, true), figCls: OUT_KINDS[e.kind] ? '' : 'in', act: 'udhar:' + e.id});
+    }).join('') + '</div><p class="foot">Tap an entry to change or remove it. Add records more udhar with ' + esc(p.name) + '.</p>';
+  $('p-person').hidden = false;
+}
+$('personAdd').onclick = function () { openUdhar('new', {pid: S.person}); };
+
 // ---------- the private link ----------
 // The key rides in the link's #k=, never in this file. A Home Screen app may start without it (or with an older
 // one): then it asks for the link once, and the pasted key wins on later starts.
 function gate(bad) {
   ['wait', 'fail'].forEach(function (id) { $(id).hidden = true; });
-  ['overview', 'spends', 'emis', 'insights'].forEach(function (t) { $('v-' + t).hidden = true; });
+  ['overview', 'spends', 'emis', 'udhar', 'insights'].forEach(function (t) { $('v-' + t).hidden = true; });
   $('tabs').hidden = true; $('gate').hidden = false; $('title').textContent = 'Left to Spend';
   if (bad) toast('That link didn\'t open your data');
 }
