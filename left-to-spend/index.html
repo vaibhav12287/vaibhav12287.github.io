@@ -755,7 +755,7 @@ function drawInsights() {
       table: [MONTHS[+x.month.slice(5, 7) - 1] + ' ' + x.month.slice(0, 4), x.known ? inr(x.amount) + (x.now ? ' so far' : '') : 'reading'] };
   }), {label: 'Spending by month', columns: ['Month', 'Spent'], height: 160,
     note: missing.length ? 'Reading ' + missing.map(function (x) { return MON[+x.slice(5, 7) - 1]; }).join(', ') + ' from Gmail. The first time takes a few minutes a month, under Gmail\'s per-minute limit.' : 'Counted with today\'s rules. AmEx spends count only if added by hand.'});
-  if (missing.length) loadHistory(missing);
+  if (missing.length) loadHistory(missing.slice().reverse()); // newest first: last month matters most
 
   var ahead = calcAhead(st.emis, S.d.jarvis, m, 12);
   columnChart($('c-ahead'), ahead.map(function (x) {
