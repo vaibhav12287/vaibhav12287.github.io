@@ -517,8 +517,9 @@ function load() {
     S.loading = false;
     if (key !== S.key) return load();
     if (!newer(r.store)) r.store = S.d.store;
-    S.d = r; S.at = Date.now(); store('lts-k', S.key); keep(); render();
-    if (r.left) setTimeout(load, 8000); // Gmail hands over a busy month in parts; the rest comes on the next call
+    S.d = r; S.at = r.stale ? Date.parse(r.stale) : Date.now(); store('lts-k', S.key); keep(); render();
+    // Gmail hands over a busy month in parts, and its per-minute limit can pause it: the rest comes on a later call.
+    if (r.left || r.stale) setTimeout(load, r.stale ? 60000 : 30000);
   }, function (e) {
     S.loading = false; stamp();
     if (e.message === 'link') {
@@ -527,9 +528,11 @@ function load() {
       store('lts-k', null); store('lts-last', null); S.d = null; S.key = ''; S.hist = {};
       return gate(true);
     }
-    if (S.d) return toast('Couldn\'t refresh: ' + e.message);
+    var busy = /busy|quota/i.test(e.message);
+    if (busy) setTimeout(load, 60000);
+    if (S.d) return toast(busy ? 'Gmail is busy. Trying again in a minute.' : 'Couldn\'t refresh: ' + e.message);
     $('wait').hidden = true; $('fail').hidden = false;
-    $('fail').textContent = 'Couldn\'t load: ' + e.message + '. Tap the refresh button to try again.';
+    $('fail').textContent = busy ? 'Gmail is busy for a minute. The app will try again by itself.' : 'Couldn\'t load: ' + e.message + '. Tap the refresh button to try again.';
   });
 }
 function save(action, data) {
@@ -559,7 +562,8 @@ function stamp() {
   if (S.loading && !S.d) { $('stamp').textContent = ''; return; }
   if (!S.at) { $('stamp').textContent = ''; return; }
   var t = istOf(S.at).toISOString(), d = t.slice(0, 10);
-  $('stamp').textContent = S.loading ? 'Refreshing…' : S.d && S.d.left ? 'Reading ' + S.d.left + ' more alerts…' : 'Updated ' + (d === today() ? '' : dayLabel(d) + ', ') + t.slice(11, 16);
+  $('stamp').textContent = S.loading ? 'Refreshing…' : S.d && S.d.left ? 'Reading ' + S.d.left + ' more alerts…'
+    : (S.d && S.d.stale ? 'Gmail is busy, showing ' : 'Updated ') + (d === today() ? '' : dayLabel(d) + ', ') + t.slice(11, 16);
 }
 function row(o) { // {name, detail, fig, figSmall, off, act, cls, chev}
   var inner = '<span class="main"><span class="name">' + o.name + '</span>' + (o.detail ? '<span class="detail">' + o.detail + '</span>' : '') + '</span>' +
@@ -750,7 +754,7 @@ function drawInsights() {
       tip: '<b>' + (x.known ? inr(x.amount) : 'Reading…') + '</b>' + MONTHS[+x.month.slice(5, 7) - 1] + ' ' + x.month.slice(0, 4) + (x.now ? ', so far' : ''),
       table: [MONTHS[+x.month.slice(5, 7) - 1] + ' ' + x.month.slice(0, 4), x.known ? inr(x.amount) + (x.now ? ' so far' : '') : 'reading'] };
   }), {label: 'Spending by month', columns: ['Month', 'Spent'], height: 160,
-    note: missing.length ? 'Reading ' + missing.map(function (x) { return MON[+x.slice(5, 7) - 1]; }).join(', ') + ' from Gmail. The first time takes about a minute a month.' : 'Counted with today\'s rules. AmEx spends count only if added by hand.'});
+    note: missing.length ? 'Reading ' + missing.map(function (x) { return MON[+x.slice(5, 7) - 1]; }).join(', ') + ' from Gmail. The first time takes a few minutes a month, under Gmail\'s per-minute limit.' : 'Counted with today\'s rules. AmEx spends count only if added by hand.'});
   if (missing.length) loadHistory(missing);
 
   var ahead = calcAhead(st.emis, S.d.jarvis, m, 12);
@@ -777,7 +781,7 @@ function loadHistory(list) {
     var ym = list.shift();
     if (!ym) { S.histBusy = false; keep(); if (S.tab === 'insights') render(); return; }
     run('month', {month: ym}).then(function (r) {
-      if (r.left) { list.unshift(ym); return setTimeout(next, 6000); }
+      if (r.left) { list.unshift(ym); return setTimeout(next, 30000); }
       S.hist[ym] = {alerts: r.alerts, credits: r.credits};
       if (S.tab === 'insights') render();
       next();
