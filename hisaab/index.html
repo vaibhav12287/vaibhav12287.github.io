@@ -129,7 +129,7 @@ function nm(v){var n=Number(v);return v===''||v===null||v===undefined||isNaN(n)?
 function has(v){return v!==''&&v!==null&&v!==undefined;}
 function rs(n){return '₹'+Math.round(nm(n)).toLocaleString('en-IN');}
 function qty(n){return String(Math.round(nm(n)*100)/100);}
-function mlabel(m){var p=m.split('-');return L(HM,EM)[+p[1]-1]+' '+p[0];}
+function mlabel(m,short){var p=m.split('-'),i=+p[1]-1;return L(HM[i],short?EM[i].slice(0,3):EM[i])+' '+p[0];} // short: a month box's face, where "December 2026" was cut off on his phone (owner 2026-12-06)
 function iname(it){return L(it.n,it.e);}
 function iunit(it){return L(it.u,it.ue);}
 function bname(b){var x=S.d.buildings.filter(function(y){return y[0]===b;})[0];return x?x[1]:b;}
@@ -137,7 +137,7 @@ function bills(b){return S.d.bills.filter(function(x){return x.b===b;});}
 function latest(){return S.d.months[S.d.months.length-1];}
 // The month dropdown, newest first; fn names the function that takes the picked month (taps are handled at the bottom).
 function monthBox(list,sel,fn){
-  return '<div class="dd" data-fn="'+fn+'"><button type="button" class="dd-b" aria-haspopup="listbox" aria-expanded="false"><span>'+mlabel(sel)+'</span><i></i></button>'+
+  return '<div class="dd" data-fn="'+fn+'"><button type="button" class="dd-b" aria-haspopup="listbox" aria-expanded="false"><span>'+mlabel(sel,1)+'</span><i></i></button>'+
     '<div class="dd-m" role="listbox">'+list.slice().reverse().map(function(m){
       return '<button type="button" class="dd-o'+(m===sel?' on':'')+'" role="option" aria-selected="'+(m===sel)+'" data-m="'+m+'">'+mlabel(m)+'</button>';}).join('')+'</div></div>';
 }
