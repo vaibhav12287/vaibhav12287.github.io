@@ -518,6 +518,7 @@ function load() {
     if (key !== S.key) return load();
     if (!newer(r.store)) r.store = S.d.store;
     S.d = r; S.at = Date.now(); store('lts-k', S.key); keep(); render();
+    if (r.left) setTimeout(load, 8000); // Gmail hands over a busy month in parts; the rest comes on the next call
   }, function (e) {
     S.loading = false; stamp();
     if (e.message === 'link') {
@@ -558,7 +559,7 @@ function stamp() {
   if (S.loading && !S.d) { $('stamp').textContent = ''; return; }
   if (!S.at) { $('stamp').textContent = ''; return; }
   var t = istOf(S.at).toISOString(), d = t.slice(0, 10);
-  $('stamp').textContent = S.loading ? 'Refreshing…' : 'Updated ' + (d === today() ? '' : dayLabel(d) + ', ') + t.slice(11, 16);
+  $('stamp').textContent = S.loading ? 'Refreshing…' : S.d && S.d.left ? 'Reading ' + S.d.left + ' more alerts…' : 'Updated ' + (d === today() ? '' : dayLabel(d) + ', ') + t.slice(11, 16);
 }
 function row(o) { // {name, detail, fig, figSmall, off, act, cls, chev}
   var inner = '<span class="main"><span class="name">' + o.name + '</span>' + (o.detail ? '<span class="detail">' + o.detail + '</span>' : '') + '</span>' +
@@ -767,15 +768,23 @@ function drawInsights() {
   var cards = calcCards(v.spends);
   $('c-cards').innerHTML = cards.length ? ranks(cards.map(function (c) { return {name: c.name, amount: c.amount, sub: Math.round(100 * c.amount / Math.max(1, v.m.spent)) + '% of spending'}; }), 'var(--spent)') : '<p class="empty">No spending yet this month.</p>';
 }
-// Past months for the monthly chart, one at a time; each is read from Gmail once and then kept on the server.
+// Past months for the monthly chart, one at a time; each is read from Gmail once (in parts, for Gmail's per-minute
+// limit) and then kept on the server. A failed read waits and tries again while Insights is open.
 function loadHistory(list) {
   if (S.histBusy) return;
   S.histBusy = true;
   var next = function () {
     var ym = list.shift();
     if (!ym) { S.histBusy = false; keep(); if (S.tab === 'insights') render(); return; }
-    run('month', {month: ym}).then(function (r) { S.hist[ym] = {alerts: r.alerts, credits: r.credits}; if (S.tab === 'insights') render(); next(); },
-      function () { S.histBusy = false; });
+    run('month', {month: ym}).then(function (r) {
+      if (r.left) { list.unshift(ym); return setTimeout(next, 6000); }
+      S.hist[ym] = {alerts: r.alerts, credits: r.credits};
+      if (S.tab === 'insights') render();
+      next();
+    }, function () {
+      list.unshift(ym);
+      setTimeout(function () { if (S.tab === 'insights') next(); else S.histBusy = false; }, 20000);
+    });
   };
   next();
 }
