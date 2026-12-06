@@ -418,10 +418,12 @@ function calcCredits(credits, manual, skips, month) {
 // EMIs whose first month is on or before this month and last month on or after it. A saved EMI gives way to Jarvis's
 // schedule for the same loan, or for the same purchase (its txn).
 function calcEmis(emis, jarvis, month) {
+  var span = function (a, b) { return (+b.slice(0, 4) - +a.slice(0, 4)) * 12 + (+b.slice(5, 7) - +a.slice(5, 7)); };
   var loans = new Set(jarvis.map(function (j) { return j.loan; })), txns = new Set(jarvis.map(function (j) { return j.txn; }).filter(Boolean));
   return emis
     .filter(function (e) { return e.removed !== true && !(e.loan && loans.has(e.loan)) && !(e.txn && txns.has(e.txn)) && String(e.from) <= month && (!e.to || String(e.to) >= month); })
-    .map(function (e) { return {id: e.id, name: String(e.name), monthly: Number(e.monthly) || 0, day: Number(e.day) || null, starts: String(e.from || ''), ends: e.to || '', estimate: e.estimate === true, saved: true}; })
+    .map(function (e) { return {id: e.id, name: String(e.name), monthly: Number(e.monthly) || 0, day: Number(e.day) || null, starts: String(e.from || ''), ends: e.to || '', estimate: e.estimate === true, saved: true,
+      nth: e.to ? span(String(e.from), month) + 1 : 0, of: e.to ? span(String(e.from), e.to) + 1 : 0}; }) // a row runs from its first EMI to its last
     .concat(jarvis.filter(function (j) { return j.month === month; })
       .map(function (j) { return {id: j.id, name: j.name, monthly: j.monthly, day: j.day, ends: j.last, estimate: false, saved: false}; }))
     .sort(function (a, b) { return b.monthly - a.monthly; });
@@ -688,7 +690,7 @@ function drawEmis() {
   var item = function (e) {
     // A row that is one month's instalment (its name says which, "EMI 1 of 3") is due once; the rest repeat to their last month.
     var bits = e.ends && e.starts === e.ends ? 'Due ' + (e.day ? 'on ' + e.day + ' ' : 'in ') + monthYear(e.ends)
-      : [e.day ? 'Due on the ' + ordinal(e.day) : '', e.ends ? 'last in ' + monthYear(e.ends) : ''].filter(Boolean).join(', ');
+      : [e.of > 1 ? 'EMI ' + e.nth + ' of ' + e.of : '', e.day ? 'due on the ' + ordinal(e.day) : '', e.ends ? 'last in ' + monthYear(e.ends) : ''].filter(Boolean).join(', ');
     return row({name: esc(e.name) + (e.estimate ? '<span class="chip">' + (e.monthly ? 'estimate' : 'amount needed') + '</span>' : ''), detail: esc(bits.charAt(0).toUpperCase() + bits.slice(1)), fig: inr(e.monthly, true), act: e.saved ? 'emi:' + e.id : ''});
   };
   $('emiBody').innerHTML =
