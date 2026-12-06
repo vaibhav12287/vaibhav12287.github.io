@@ -365,12 +365,31 @@ function sets(skips) {
 }
 var handOut = function (m) { return m.removed !== true && m.dir !== 'in'; };
 var handIn = function (m) { return m.removed !== true && m.dir === 'in'; };
+// A row Jarvis added from an SMS (id sms-...) or a statement (st-...) steps aside when the same payment is already
+// here from a bank mail, or a statement row when an SMS row has it: same amount, dates within `days`, same card digits.
+function twin(r, list, days) {
+  var d4 = String(r.card || '').replace(/\D/g, '').slice(-4);
+  return list.some(function (a) {
+    if (a === r || Math.abs(Number(a.amount) - Number(r.amount)) > 0.5) return false;
+    if (Math.abs(Date.parse(String(a.date).slice(0, 10)) - Date.parse(String(r.date).slice(0, 10))) > days * 86400000) return false;
+    var a4 = String(a.card || '').replace(/\D/g, '').slice(-4);
+    return !d4 || !a4 || a4 === d4;
+  });
+}
+function own(manual, keep, mail) {
+  var rows = manual.filter(keep), sms = rows.filter(function (m) { return /^sms-/.test(m.id); });
+  return rows.filter(function (m) {
+    if (/^sms-/.test(m.id)) return !twin(m, mail, 2);
+    if (/^st-/.test(m.id)) return !twin(m, mail, 4) && !twin(m, sms, 4);
+    return true;
+  });
+}
 // Card alerts and spends added by hand in this month, each counted or not, with the reason.
 function calcSpends(alerts, manual, emis, skips, jarvis, month) {
   var moved = new Set(emis.filter(function (e) { return e.txn && e.removed !== true; }).map(function (e) { return e.txn; })
     .concat(jarvis.map(function (j) { return j.txn; }).filter(Boolean)));
   var k = sets(skips);
-  return alerts.concat(manual.filter(handOut)
+  return alerts.concat(own(manual, handOut, alerts)
     .map(function (m) { return Object.assign({}, m, {card: m.card || 'Added by hand', time: m.date + 'T06:30:00Z', hand: true}); }))
     .filter(function (r) { return String(r.date).slice(0, 7) === month && Number(r.amount) > 0; })
     .map(function (r) {
@@ -384,7 +403,7 @@ function calcSpends(alerts, manual, emis, skips, jarvis, month) {
 // Money that came in this month (bank credits and what he added by hand), each counted or not, with the reason.
 function calcCredits(credits, manual, skips, month) {
   var k = sets(skips);
-  return credits.concat(manual.filter(handIn)
+  return credits.concat(own(manual, handIn, credits)
     .map(function (m) { return Object.assign({}, m, {card: m.card || 'Added by hand', time: m.date + 'T06:30:00Z', hand: true}); }))
     .filter(function (r) { return String(r.date).slice(0, 7) === month && Number(r.amount) > 0; })
     .map(function (r) {
