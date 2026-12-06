@@ -1,0 +1,1016 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Left to Spend">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#f3f4f6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e1012" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<title>Left to Spend</title>
+<style>
+/* Chart colours validated with the dataviz checker (all pairs, both modes): EMIs blue, spent amber, fixed costs teal. */
+:root{--canvas:#f3f4f6;--surface:#fff;--ink:#16191d;--ink2:#5b6470;--ink3:#8b94a0;--line:#e3e6ea;--fill:#eef0f3;
+  --accent:#1b64be;--on-accent:#fff;--accent-soft:#e7effa;--emi:#2f6fdb;--spent:#bf7413;--fixed:#0e8f73;--track:#e6e8ec;
+  --bad:#b42318;--bad-soft:#fdecea;--good:#0d6b2e;--warn:#8a5a00;--shade:rgba(16,24,40,.32);--lift:0 10px 30px rgba(16,24,40,.16);color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--canvas:#0e1012;--surface:#171a1e;--ink:#eceef1;--ink2:#a1a9b3;--ink3:#7b848e;--line:#262a30;--fill:#1f2328;
+  --accent:#4c8df0;--on-accent:#0e1012;--accent-soft:#1a2738;--emi:#5b95f0;--spent:#d18a2f;--fixed:#1aa985;--track:#2a2f35;
+  --bad:#ff7b72;--bad-soft:#3a1d1b;--good:#53c556;--warn:#f0c36b;--shade:rgba(0,0,0,.6);--lift:0 10px 30px rgba(0,0,0,.55);color-scheme:dark}}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--canvas);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
+button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;padding:0} /* iPhone Safari paints unstyled button text blue */
+[hidden]{display:none!important}
+.num{font-variant-numeric:tabular-nums}
+
+/* Top bar and the four views */
+.top{position:sticky;top:0;z-index:5;background:var(--canvas);padding:calc(10px + env(safe-area-inset-top)) 20px 8px}
+.top-row{display:flex;align-items:flex-end;gap:12px;max-width:600px;margin:0 auto}
+.title{flex:1;min-width:0;margin:0;font-size:30px;line-height:1.1;font-weight:700;letter-spacing:-.02em}
+.stamp{margin:2px 0 0;color:var(--ink3);font-size:13px}
+.icon-btn{flex:none;width:38px;height:38px;border-radius:19px;background:var(--surface);border:1px solid var(--line);display:grid;place-items:center;color:var(--ink2)}
+.icon-btn svg{width:18px;height:18px}
+.icon-btn.spin svg{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.icon-btn.spin svg{animation:none}}
+main{max-width:600px;margin:0 auto;padding:4px 16px calc(96px + env(safe-area-inset-bottom))}
+.section{margin:22px 0 0}
+.section-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0 4px 8px}
+.section-head h2{margin:0;font-size:17px;font-weight:600}
+.section-head .aside{color:var(--ink2);font-size:15px}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.foot{margin:8px 4px 0;color:var(--ink3);font-size:13px;line-height:1.5}
+
+/* The hero: one figure, its meaning, and the working under it */
+.hero{padding:8px 4px 0}
+.hero-label{display:flex;align-items:center;gap:6px;margin:0;color:var(--ink2);font-size:15px}
+.hero-label svg{width:16px;height:16px;flex:none}
+.over .hero-label{color:var(--bad);font-weight:600}
+.figure{margin:2px 0 0;font-size:52px;line-height:1.05;font-weight:650;letter-spacing:-.03em}
+.over .figure{color:var(--bad)}
+.per-day{margin:6px 0 0;color:var(--ink2);font-size:15px}
+.meter-wrap{position:relative;margin:18px 0 0}
+.meter{display:flex;gap:2px;height:8px;border-radius:4px;overflow:hidden;background:var(--track)}
+.mark{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;border-radius:1px;background:var(--ink)}
+.key-line{display:inline-block;width:2px;height:12px;border-radius:1px;background:var(--ink)}
+.meter i{display:block;height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin:10px 0 0;padding:0;list-style:none;color:var(--ink2);font-size:13px}
+.legend li{display:flex;align-items:center;gap:6px}
+.sw{display:inline-block;width:10px;height:10px;border-radius:3px;flex:none}
+
+/* Rows: a name with its detail under it, a figure on the right */
+.row{display:flex;align-items:center;gap:12px;padding:12px 16px;border-top:1px solid var(--line);text-align:left;width:100%}
+.row:first-child{border-top:0}
+button.row:active,.row.tap:active{background:var(--fill)}
+.row .main{flex:1;min-width:0}
+.row .name{display:block;overflow-wrap:anywhere}
+.row .detail{display:block;margin-top:1px;color:var(--ink2);font-size:13px}
+.row .fig{flex:none;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.row .fig small{display:block;color:var(--ink3);font-size:12px}
+.row.off .name,.row.off .fig{color:var(--ink3)}
+.row.off .fig{text-decoration:line-through}
+.row.total{font-weight:600}
+.row .chev{flex:none;width:7px;height:7px;border:solid var(--ink3);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);margin-left:2px}
+.in{color:var(--good)}
+.minus{color:var(--ink2)}
+.chip{display:inline-block;margin-left:6px;padding:0 6px;border-radius:6px;background:var(--fill);color:var(--warn);font-size:12px;vertical-align:1px}
+.day-head{display:flex;justify-content:space-between;padding:14px 16px 6px;color:var(--ink2);font-size:13px;font-weight:600;background:var(--canvas)}
+.empty{padding:16px;color:var(--ink2);font-size:15px}
+
+/* Ranked bars: name and figure on one line, a thin bar under them */
+.rank{padding:10px 16px 12px;border-top:1px solid var(--line)}
+.rank:first-child{border-top:0}
+.rank-top{display:flex;justify-content:space-between;gap:12px;font-size:15px}
+.rank-top span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rank-top span:last-child{font-variant-numeric:tabular-nums;white-space:nowrap}
+.rank-sub{color:var(--ink3);font-size:12px}
+.rank-bar{height:6px;margin-top:6px;border-radius:3px;background:var(--fill);overflow:hidden}
+.rank-bar i{display:block;height:100%;border-radius:3px}
+
+/* Segmented control and buttons */
+.seg{display:flex;gap:2px;padding:2px;margin:6px 0 0;border-radius:10px;background:var(--fill)}
+.seg button{flex:1;height:34px;border-radius:8px;color:var(--ink2);font-size:14px;font-weight:500}
+.seg button.on{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgba(16,24,40,.12)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 18px;border-radius:12px;background:var(--surface);border:1px solid var(--line);font-size:16px;font-weight:500}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.btn.wide{width:100%}
+.btn.danger{color:var(--bad)}
+.link{color:var(--accent);font-size:14px;font-weight:500;padding:6px 4px}
+.pill{height:34px;padding:0 14px;border-radius:17px;background:var(--accent);color:var(--on-accent);font-size:15px;font-weight:600}
+
+/* Charts */
+.chart{position:relative;padding:12px 12px 8px}
+.chart svg{display:block;width:100%;overflow:visible}
+.chart .grid line{stroke:var(--line);stroke-width:1}
+.chart .axis line{stroke:var(--ink3);stroke-width:1}
+.chart text{fill:var(--ink2);font-size:11px;font-family:inherit}
+.chart .hit{fill:transparent}
+.chart .hit:hover+.bar,.chart .bar.lit{opacity:.75}
+.tip{position:absolute;z-index:3;pointer-events:none;min-width:120px;padding:8px 10px;border-radius:10px;background:var(--ink);color:var(--canvas);font-size:13px;line-height:1.35;box-shadow:var(--lift);transform:translate(-50%,-100%)}
+.tip b{display:block;font-size:15px}
+.tip .k{display:inline-block;width:10px;height:2px;margin:0 6px 3px 0;vertical-align:middle}
+.chart-note{margin:0;padding:0 16px 12px;color:var(--ink3);font-size:12px}
+.tbl{width:100%;border-collapse:collapse;font-size:13px}
+.tbl th,.tbl td{padding:7px 16px;border-top:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums}
+.tbl th:first-child,.tbl td:first-child{text-align:left}
+.tbl th{color:var(--ink2);font-weight:500}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tile{padding:12px 14px;background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.tile p{margin:0;color:var(--ink2);font-size:13px}
+.tile b{display:block;margin-top:2px;font-size:22px;font-weight:650;letter-spacing:-.01em}
+.tile small{display:block;margin-top:1px;color:var(--ink3);font-size:12px}
+
+/* Tab bar */
+.tabs{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;justify-content:center;background:color-mix(in srgb,var(--surface) 92%,transparent);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px)}
+.tabs button{flex:1;max-width:150px;display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 0 6px;color:var(--ink3);font-size:11px;font-weight:500}
+.tabs svg{width:24px;height:24px}
+.tabs button.on{color:var(--accent)}
+
+/* Full-screen forms, the action sheet and the toast */
+.page{position:fixed;inset:0;z-index:20;overflow-y:auto;background:var(--canvas)}
+.page-bar{position:sticky;top:0;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:calc(8px + env(safe-area-inset-top)) 12px 8px;background:var(--canvas);border-bottom:1px solid var(--line)}
+.page-bar h2{margin:0;font-size:17px;font-weight:600;text-align:center}
+.page-bar .link{justify-self:start;font-size:17px}
+.page-bar .link.go{justify-self:end;font-weight:600}
+.page-body{max-width:600px;margin:0 auto;padding:16px 16px calc(40px + env(safe-area-inset-bottom))}
+.field{display:block;margin:0 0 14px}
+.field>span{display:block;margin:0 4px 6px;color:var(--ink2);font-size:13px}
+input{width:100%;min-width:0;height:48px;padding:0 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink);font:inherit;font-size:17px}
+input:focus{outline:2px solid var(--accent);outline-offset:-1px}
+input[type=number]{-moz-appearance:textfield;appearance:textfield}
+input::-webkit-inner-spin-button,input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.two>*{min-width:0}
+.scrim{position:fixed;inset:0;z-index:24;background:var(--shade)}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:25;max-width:600px;margin:0 auto;padding:8px 12px calc(12px + env(safe-area-inset-bottom))}
+.sheet .panel{border-radius:14px}
+.sheet .what{margin:0;padding:14px 16px;color:var(--ink2);font-size:13px;text-align:center;border-bottom:1px solid var(--line)}
+.sheet .act{display:block;width:100%;padding:16px;border-top:1px solid var(--line);color:var(--accent);font-size:17px;text-align:center}
+.sheet .what+.act{border-top:0}
+.sheet .act.danger{color:var(--bad)}
+.sheet .cancel{margin-top:8px;font-weight:600}
+.toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));z-index:30;max-width:90vw;padding:10px 16px;border-radius:12px;background:var(--ink);color:var(--canvas);font-size:15px;transform:translateX(-50%);box-shadow:var(--lift)}
+.notice{margin:16px 0 0;padding:14px 16px;border-radius:14px;background:var(--surface);border:1px solid var(--line);font-size:15px}
+.notice.bad{color:var(--bad)}
+
+/* The app's own dropdown and calendar (as in Hisaab): the phone's grey pickers look foreign. */
+.dd{position:relative}
+.dd-b{display:flex;align-items:center;gap:10px;width:100%;height:48px;padding:0 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink);font-size:17px;text-align:left}
+.dd-b span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dd-b i{flex:none;width:8px;height:8px;margin-top:-4px;border:solid var(--accent);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.dd.open .dd-b{outline:2px solid var(--accent);outline-offset:-1px}
+.dd.open .dd-b i{margin-top:4px;transform:rotate(225deg)}
+.dd-m{display:none;position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:30;min-width:170px;max-height:46vh;overflow-x:hidden;overflow-y:auto;padding:6px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--lift)}
+.dd.open .dd-m{display:block}
+.dd-o{display:flex;align-items:center;width:100%;padding:11px 12px;border-radius:8px;font-size:17px;text-align:left;white-space:nowrap}
+.dd-o.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.dd-o.on::after{content:'✓';margin-left:auto;padding-left:12px}
+.dp .dd-m{min-width:300px;max-height:none;padding:10px}
+.dp-h{display:flex;align-items:center;gap:8px;margin:0 0 6px}
+.dp-h b{flex:1;text-align:center;font-weight:600}
+.dp-nav{width:40px;height:40px;border-radius:10px;background:var(--accent-soft);color:var(--accent);font-size:24px;line-height:1}
+.dp-nav[disabled]{opacity:.35}
+.dp-g{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;text-align:center}
+.dp-w{padding:4px 0;color:var(--ink3);font-size:12px}
+.dp-d{justify-self:center;width:38px;height:38px;border-radius:19px;font-size:16px}
+.dp-d.now{box-shadow:inset 0 0 0 1.5px var(--accent)}
+.dp-d.on{background:var(--accent);color:var(--on-accent);font-weight:700}
+.dp-d[disabled]{color:var(--line)}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="top-row">
+    <div style="flex:1;min-width:0"><h1 class="title" id="title">Left to Spend</h1><p class="stamp" id="stamp"></p></div>
+    <button type="button" class="icon-btn" id="rl" aria-label="Refresh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
+  </div>
+</header>
+
+<main>
+  <div class="notice" id="tip" hidden>
+    <b>Put it on your Home Screen</b>
+    <p style="margin:6px 0 10px;color:var(--ink2);font-size:14px">Tap Share, then Add to Home Screen. If the new app asks for your link, tap Paste link there: this button copies it for you.</p>
+    <button type="button" class="btn primary" id="copy">Copy my link</button> <button type="button" class="btn" id="tipDone">Done</button>
+  </div>
+
+  <div class="notice" id="gate" hidden>
+    <b>Open your link</b>
+    <p style="margin:6px 0 12px;color:var(--ink2);font-size:14px">This app opens with your private Left to Spend link. Paste it once and the app keeps it.</p>
+    <input id="paste" inputmode="url" autocomplete="off" placeholder="Your Left to Spend link" aria-label="Your Left to Spend link">
+    <div style="display:flex;gap:8px;margin-top:10px"><button type="button" class="btn" id="pasteBtn">Paste link</button><button type="button" class="btn primary" id="useLink">Open</button></div>
+  </div>
+
+  <p class="notice" id="wait">Loading your month…</p>
+  <div class="notice bad" id="fail" hidden></div>
+
+  <!-- Overview -->
+  <section id="v-overview" hidden>
+    <div class="hero" id="hero">
+      <p class="hero-label" id="heroLabel"></p>
+      <p class="figure" id="figure"></p>
+      <p class="per-day" id="perDay"></p>
+      <div class="meter-wrap"><div class="meter" id="meter" role="img"></div><i class="mark" id="mark" hidden></i></div>
+      <ul class="legend" id="meterKey"></ul>
+    </div>
+    <div class="section">
+      <div class="section-head"><h2>How it adds up</h2></div>
+      <div class="panel" id="sum"></div>
+    </div>
+    <div class="section">
+      <div class="section-head"><h2>Money this month</h2></div>
+      <div class="panel" id="flow"></div>
+      <p class="foot">Debited counts every alert from your cards and bank. Card bill payments repay card spends, so they appear in it but are never counted as spending twice.</p>
+    </div>
+    <div class="section">
+      <div class="section-head"><h2>Where it went</h2><button type="button" class="link" data-go="spends">All spends</button></div>
+      <div class="panel" id="topShops"></div>
+    </div>
+  </section>
+
+  <!-- Spends -->
+  <section id="v-spends" hidden>
+    <div class="seg" role="tablist" id="spendSeg"><button type="button" data-s="shops">By shop</button><button type="button" data-s="all">Every spend</button><button type="button" data-s="in">Money in</button></div>
+    <div class="section" id="spendBody"></div>
+    <p class="foot" id="spendFoot"></p>
+  </section>
+
+  <!-- EMIs -->
+  <section id="v-emis" hidden>
+    <div class="section" id="emiBody"></div>
+    <div class="section"><button type="button" class="btn wide" id="addEmi">Add an EMI or fixed cost</button></div>
+    <p class="foot">Rows from a bank's EMI letter come from Jarvis and can't be edited here. Tap any other row to change it.</p>
+  </section>
+
+  <!-- Insights -->
+  <section id="v-insights" hidden>
+    <div class="tiles section" id="kpis"></div>
+    <div class="section">
+      <div class="section-head"><h2>Spending by day</h2><span class="aside" id="dailyAside"></span></div>
+      <div class="panel" id="c-daily"></div>
+    </div>
+    <div class="section">
+      <div class="section-head"><h2>Spending by month</h2></div>
+      <div class="panel" id="c-monthly"></div>
+    </div>
+    <div class="section">
+      <div class="section-head"><h2>EMIs and fixed costs ahead</h2></div>
+      <div class="panel" id="c-ahead"></div>
+    </div>
+    <div class="section">
+      <div class="section-head"><h2>Biggest shops</h2></div>
+      <div class="panel" id="c-shops"></div>
+    </div>
+    <div class="section">
+      <div class="section-head"><h2>By card</h2></div>
+      <div class="panel" id="c-cards"></div>
+    </div>
+    <p class="foot">Spending is what counts toward the budget: card and bank alerts plus what you add by hand, without card bill payments, money to Maa, investments, or EMIs already counted.</p>
+  </section>
+  <p class="notice" id="trunc" hidden>Some alerts may be missing: Gmail gave more than this app reads.</p>
+</main>
+
+<nav class="tabs" id="tabs" hidden>
+  <button type="button" data-tab="overview" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11l8-6 8 6v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>Overview</button>
+  <button type="button" data-tab="spends"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 7h11M8 12h11M8 17h11"/><circle cx="4.5" cy="7" r=".6" fill="currentColor"/><circle cx="4.5" cy="12" r=".6" fill="currentColor"/><circle cx="4.5" cy="17" r=".6" fill="currentColor"/></svg>Spends</button>
+  <button type="button" data-tab="emis"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>EMIs</button>
+  <button type="button" data-tab="insights"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 20V12M10 20V6M15 20v-9M20 20V9"/></svg>Insights</button>
+</nav>
+
+<!-- Forms open as full pages, like an iPhone's own add and edit screens -->
+<div class="page" id="p-spend" hidden role="dialog" aria-modal="true" aria-labelledby="spendTitle">
+  <div class="page-bar"><button type="button" class="link" data-close>Cancel</button><h2 id="spendTitle">Add a spend</h2><button type="button" class="link go" id="spendSave">Save</button></div>
+  <form class="page-body" id="spendForm" novalidate>
+    <label class="field"><span id="spendWhat">What</span><input name="name" maxlength="120" autocomplete="off"></label>
+    <div class="two"><label class="field"><span>Amount (₹)</span><input name="amount" type="number" min="1" step="0.01" inputmode="decimal"></label><div class="field"><span>Date</span><div id="dayBox"></div></div></div>
+    <div class="field"><span id="paidLabel">Paid with</span><div class="seg" id="paid"></div></div>
+    <button type="submit" hidden></button>
+  </form>
+</div>
+<div class="page" id="p-emi" hidden role="dialog" aria-modal="true" aria-labelledby="emiTitle">
+  <div class="page-bar"><button type="button" class="link" data-close>Cancel</button><h2 id="emiTitle">New EMI</h2><button type="button" class="link go" id="emiSave">Save</button></div>
+  <form class="page-body" id="emiForm" novalidate>
+    <label class="field"><span>Name</span><input name="name" maxlength="120" autocomplete="off"></label>
+    <label class="field"><span>Per month (₹)</span><input name="monthly" type="number" min="0" step="0.01" inputmode="decimal"></label>
+    <div class="two"><div class="field"><span>First month</span><div id="fromBox"></div></div><div class="field"><span>Last month</span><div id="toBox"></div></div></div>
+    <button type="button" class="btn wide danger" id="emiRemove" hidden>Remove this EMI</button>
+    <button type="submit" hidden></button>
+  </form>
+</div>
+
+<div class="scrim" id="scrim" hidden></div>
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" hidden>
+  <div class="panel" id="sheetActs"></div>
+  <button type="button" class="panel act cancel" data-close style="width:100%;padding:16px;color:var(--accent);font-size:17px">Cancel</button>
+</div>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script>
+var EXEC = 'https://script.google.com/macros/s/AKfycbz4HJjnDDcxHyLIhDblMJzAJIFf7V39-sOoKvJkFGL6YMBIjqRN5Xzt3buglh9gJnAx6w/exec';
+var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+var WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+var S = {keys: [], key: '', d: null, at: 0, tab: 'overview', seg: 'shops', picked: null, editing: null, draft: null, txn: '', dir: '', loading: false, view: null, hist: {}, histBusy: false};
+var $ = function (id) { return document.getElementById(id); };
+var esc = function (s) { return String(s).replace(/[&<>"']/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]; }); };
+var istOf = function (ms) { return new Date(ms + 19800000); };
+var istNow = function () { return istOf(Date.now()); };
+var thisMonth = function () { return istNow().toISOString().slice(0, 7); };
+var today = function () { return istNow().toISOString().slice(0, 10); };
+var addMonths = function (ym, n) { return new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7) - 1 + n, 1)).toISOString().slice(0, 7); };
+var monthLabel = function (ym) { return MON[+ym.slice(5, 7) - 1] + (ym.slice(0, 4) === thisMonth().slice(0, 4) ? '' : ' ' + ym.slice(0, 4)); };
+var dayLabel = function (d) { return +d.slice(8, 10) + ' ' + MON[+d.slice(5, 7) - 1]; };
+var weekday = function (d) { return WD[new Date(d + 'T00:00:00Z').getUTCDay()]; };
+var ordinal = function (n) { return n + ((n % 100 >= 11 && n % 100 <= 13) ? 'th' : ({1: 'st', 2: 'nd', 3: 'rd'}[n % 10] || 'th')); };
+var nice = function (s) { return /[a-z]/.test(s) ? s : s.toLowerCase().replace(/(^|[\s*(\/.-])([a-z])/g, function (x, a, b) { return a + b.toUpperCase(); }); };
+var rid = function (p) { return p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); };
+function inr(n, exact) {
+  var v = Number(n);
+  if (!isFinite(v)) return '—';
+  return (v < 0 ? '−' : '') + '₹' + Math.abs(exact ? v : Math.round(v)).toLocaleString('en-IN', {maximumFractionDigits: 2});
+}
+function short(n) { // axis ticks, Indian style: ₹800, ₹6K, ₹1.2L
+  var v = Math.abs(n);
+  return '₹' + (v >= 1e5 ? +(v / 1e5).toFixed(v % 1e5 ? 1 : 0) + 'L' : v >= 1e3 ? +(v / 1e3).toFixed(v % 1e3 && v < 1e4 ? 1 : 0) + 'K' : Math.round(v));
+}
+
+// <calc> The claude.ai dashboard's sums (its calcs spends, emis_now, month and by_shop), plus money that came in.
+var RULES = [
+  [/\bCRED\b|BILLDESK|AMERICAN EXPRESS|\bAMEX\b|BOBCARD|SBI ?CARD|CREDIT ?CARD|SCAPIA|FEDERAL BANK/i, 'card bill payment'],
+  [/MEENAKSHI/i, 'to Maa'],
+  [/GROWW|GULLAK|MIRAE|ZERODHA|INDIAN CLEARING|MUTUAL FUND/i, 'investment'],
+  [/ADITYA ?BIRLA|MONEYVIEW|WHIZDM|SNAPMINT/i, 'EMI, counted above'],
+  [/OPENAI|CHATGPT|ANTHROPIC|CLAUDE\.AI/i, 'subscription, counted above'],
+  [/ASHISH/i, "Ashish's card, counted above"],
+  [/VAIBHAV YADAV/i, 'to yourself']
+];
+// Money in mirrors money out: from Maa (her share is a fixed budget line), from his own accounts, salary, card bill
+// payments and investments coming back, and loans are not new spending money. A credit the parser could not name
+// waits for him.
+var IN_RULES = [
+  [/MEENAKSHI/i, 'from Maa, like money to Maa'],
+  [/\bVAIBHAV\b/i, 'from your own account'],
+  [/SALARY|PAYROLL|SAL CREDIT/i, 'salary, already the budget'],
+  [/\bCRED\b|BILLDESK|AMERICAN EXPRESS|\bAMEX\b|BOBCARD|SBI ?CARD|CREDIT ?CARD|CARD ?BILL|SCAPIA|FEDERAL BANK/i, 'a card bill payment coming back'],
+  [/GROWW|GULLAK|MIRAE|ZERODHA|INDIAN CLEARING|MUTUAL FUND/i, 'from investments'],
+  [/ADITYA ?BIRLA|MONEYVIEW|WHIZDM|SNAPMINT/i, 'loan money'],
+  [/^Credit to check/i, 'sender not named: tap to count it']
+];
+function sets(skips) {
+  return {skipped: new Set(skips.filter(function (s) { return s.skip === true; }).map(function (s) { return s.id; })),
+    kept: new Set(skips.filter(function (s) { return s.skip === false; }).map(function (s) { return s.id; }))};
+}
+var handOut = function (m) { return m.removed !== true && m.dir !== 'in'; };
+var handIn = function (m) { return m.removed !== true && m.dir === 'in'; };
+// Card alerts and spends added by hand in this month, each counted or not, with the reason.
+function calcSpends(alerts, manual, emis, skips, jarvis, month) {
+  var moved = new Set(emis.filter(function (e) { return e.txn && e.removed !== true; }).map(function (e) { return e.txn; })
+    .concat(jarvis.map(function (j) { return j.txn; }).filter(Boolean)));
+  var k = sets(skips);
+  return alerts.concat(manual.filter(handOut)
+    .map(function (m) { return Object.assign({}, m, {card: m.card || 'Added by hand', time: m.date + 'T06:30:00Z', hand: true}); }))
+    .filter(function (r) { return String(r.date).slice(0, 7) === month && Number(r.amount) > 0; })
+    .map(function (r) {
+      var rule = r.hand || k.kept.has(r.id) ? null : RULES.filter(function (x) { return x[0].test(r.name); })[0];
+      var why = moved.has(r.id) ? 'moved to EMI' : k.skipped.has(r.id) ? 'marked not counted' : rule ? rule[1] : '';
+      return {id: r.id, date: r.date, time: String(r.time), name: String(r.name), card: String(r.card || ''), amount: Number(r.amount), counted: !why, why: why, hand: !!r.hand};
+    })
+    .sort(function (a, b) { return b.time.localeCompare(a.time); });
+}
+// Money that came in this month (bank credits and what he added by hand), each counted or not, with the reason.
+function calcCredits(credits, manual, skips, month) {
+  var k = sets(skips);
+  return credits.concat(manual.filter(handIn)
+    .map(function (m) { return Object.assign({}, m, {card: m.card || 'Added by hand', time: m.date + 'T06:30:00Z', hand: true}); }))
+    .filter(function (r) { return String(r.date).slice(0, 7) === month && Number(r.amount) > 0; })
+    .map(function (r) {
+      var rule = r.hand || k.kept.has(r.id) ? null : IN_RULES.filter(function (x) { return x[0].test(r.name); })[0];
+      var why = k.skipped.has(r.id) ? 'marked not counted' : rule ? rule[1] : '';
+      return {id: r.id, date: r.date, time: String(r.time), name: String(r.name), card: String(r.card || ''), amount: Number(r.amount), counted: !why, why: why, came: true, hand: !!r.hand};
+    })
+    .sort(function (a, b) { return b.time.localeCompare(a.time); });
+}
+// EMIs whose first month is on or before this month and last month on or after it. A saved EMI gives way to Jarvis's
+// schedule for the same loan, or for the same purchase (its txn).
+function calcEmis(emis, jarvis, month) {
+  var loans = new Set(jarvis.map(function (j) { return j.loan; })), txns = new Set(jarvis.map(function (j) { return j.txn; }).filter(Boolean));
+  return emis
+    .filter(function (e) { return e.removed !== true && !(e.loan && loans.has(e.loan)) && !(e.txn && txns.has(e.txn)) && String(e.from) <= month && (!e.to || String(e.to) >= month); })
+    .map(function (e) { return {id: e.id, name: String(e.name), monthly: Number(e.monthly) || 0, day: Number(e.day) || null, ends: e.to || '', estimate: e.estimate === true, saved: true}; })
+    .concat(jarvis.filter(function (j) { return j.month === month; })
+      .map(function (j) { return {id: j.id, name: j.name, monthly: j.monthly, day: j.day, ends: j.last, estimate: false, saved: false}; }))
+    .sort(function (a, b) { return b.monthly - a.monthly; });
+}
+// Salary less Maa's share and investments is the month's spending money; this month's EMIs and counted spends come
+// off it and counted money in goes back on.
+function calcMonth(emisNow, spends, credits, now) {
+  var salary = 230000, maa = 80000, invest = 40000, budget = salary - maa - invest;
+  var sum = function (list) { return Math.round(list.reduce(function (s, r) { return s + (r.monthly !== undefined ? r.monthly : r.amount); }, 0)); };
+  var emis = sum(emisNow), spent = sum(spends.filter(function (s) { return s.counted; })), received = sum(credits.filter(function (c) { return c.counted; }));
+  var last = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate();
+  var daysLeft = last - now.getUTCDate() + 1, left = budget - emis - spent + received;
+  return {month: now.toISOString().slice(0, 7), salary: salary, maa: maa, invest: invest, budget: budget, emis: emis, spent: spent, received: received, left: left,
+    days_left: daysLeft, per_day: left > 0 ? Math.floor(left / daysLeft) : 0};
+}
+// Everything debited and credited, the debits split by why they do or don't count as spending.
+var OUT_GROUPS = [['', 'spending'], ['card bill payment', 'card bills'], ['to Maa', 'to Maa'], ['investment', 'invested'],
+  ['EMI, counted above', 'in EMIs and fixed costs'], ['subscription, counted above', 'in EMIs and fixed costs'],
+  ["Ashish's card, counted above", 'in EMIs and fixed costs'], ['moved to EMI', 'in EMIs and fixed costs'],
+  ['to yourself', 'to yourself'], ['marked not counted', 'left out by you']];
+function calcFlow(spends, credits) {
+  var parts = [], outTotal = 0, inTotal = 0, inCounted = 0, inLeft = [];
+  spends.forEach(function (s) {
+    var label = (OUT_GROUPS.filter(function (g) { return g[0] === s.why; })[0] || [0, 'other'])[1];
+    var p = parts.filter(function (x) { return x[0] === label; })[0];
+    if (p) p[1] += s.amount; else parts.push([label, s.amount]);
+    outTotal += s.amount;
+  });
+  credits.forEach(function (c) {
+    inTotal += c.amount;
+    if (c.counted) inCounted += c.amount;
+    else { var p = inLeft.filter(function (x) { return x[0] === c.why; })[0]; if (p) p[1] += c.amount; else inLeft.push([c.why, c.amount]); }
+  });
+  var order = OUT_GROUPS.map(function (g) { return g[1]; }).concat('other');
+  parts.sort(function (a, b) { return order.indexOf(a[0]) - order.indexOf(b[0]); });
+  return {inTotal: inTotal, inCounted: inCounted, inLeft: inLeft, outTotal: outTotal, out: parts};
+}
+// Counted spends added up by shop, biggest first. A name that only adds words to a shorter one (Blinkit Commerce Private
+// after Blinkit) is the same shop, and a UPI payee whose handle the bank starred out joins the shop whose name ends like it.
+function calcShops(spends) {
+  var key = function (s) { return String(s).toLowerCase().replace(/^[a-z]{1,8}\s*\*\s*/, '').replace(/[^a-z0-9@]+/g, ' ').trim(); };
+  var upi = function (name) { return /^UPI (\S+)@\S+$/.exec(name); };
+  var groups = new Map();
+  var add = function (k, r) {
+    if (!groups.has(k)) groups.set(k, {key: k, shop: r.name.replace(/^[a-z]{1,8}\s*\*\s*/i, ''), count: 0, amount: 0, last: ''});
+    var g = groups.get(k);
+    g.count += 1; g.amount += r.amount;
+    if (r.date > g.last) g.last = r.date;
+  };
+  var rows = spends.filter(function (r) { return r.counted; });
+  rows.filter(function (r) { return !upi(r.name); }).map(function (r) { return [key(r.name), r]; })
+    .sort(function (a, b) { return a[0].length - b[0].length; })
+    .forEach(function (p) { add(Array.from(groups.keys()).filter(function (x) { return p[0] === x || p[0].indexOf(x + ' ') === 0; })[0] || p[0], p[1]); });
+  rows.filter(function (r) { return upi(r.name); }).forEach(function (r) {
+    var tail = upi(r.name)[1].toLowerCase();
+    var g = tail.length >= 3 && Array.from(groups.values()).filter(function (x) { return x.key.split(' ')[0].slice(-tail.length) === tail; })
+      .sort(function (a, b) { return b.amount - a.amount; })[0];
+    add(g ? g.key : key(r.name), r);
+  });
+  return Array.from(groups.values()).map(function (g) { return Object.assign({}, g, {amount: Math.round(g.amount * 100) / 100}); })
+    .sort(function (a, b) { return b.amount - a.amount; });
+}
+// Counted spending per day of the month, and per card.
+function calcDaily(spends, month, lastDay) {
+  var days = [];
+  for (var i = 1; i <= lastDay; i++) days.push({date: month + '-' + (i < 10 ? '0' : '') + i, amount: 0, count: 0});
+  spends.filter(function (s) { return s.counted; }).forEach(function (s) { var d = days[+s.date.slice(8, 10) - 1]; if (d) { d.amount += s.amount; d.count += 1; } });
+  return days;
+}
+function calcCards(spends) {
+  var m = {};
+  spends.filter(function (s) { return s.counted; }).forEach(function (s) { m[s.card] = (m[s.card] || 0) + s.amount; });
+  return Object.keys(m).map(function (k) { return {name: k, amount: m[k]}; }).sort(function (a, b) { return b.amount - a.amount; });
+}
+// EMIs and fixed costs for each of the next n months: a fixed cost is a row with no last month.
+function calcAhead(emis, jarvis, from, n) {
+  var out = [];
+  for (var i = 0; i < n; i++) {
+    var m = addMonths(from, i), rows = calcEmis(emis, jarvis, m);
+    out.push({month: m, emi: rows.filter(function (r) { return r.ends; }).reduce(function (s, r) { return s + r.monthly; }, 0),
+      fixed: rows.filter(function (r) { return !r.ends; }).reduce(function (s, r) { return s + r.monthly; }, 0)});
+  }
+  return out;
+}
+// </calc>
+
+// ---------- this app's storage ----------
+// The key and the last numbers are kept only in the Home Screen app, whose storage iPhone keeps apart from Safari's
+// and so from every other page on this site. In a browser tab the key lives in the link alone.
+var STANDALONE = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+function stored(k) { if (!STANDALONE) return null; try { return localStorage.getItem(k); } catch (e) { return null; } }
+function store(k, v) { try { if (v === null) localStorage.removeItem(k); else if (STANDALONE) localStorage.setItem(k, v); } catch (e) {} }
+function keep() { store('lts-last', JSON.stringify({key: S.key, at: S.at, d: S.d, hist: S.hist})); }
+
+// ---------- talking to the server ----------
+// A plain-text POST with no cookies is a simple request: no preflight, and Google's reply carries CORS * (proven by Hisaab).
+function run(action, data) {
+  return fetch(EXEC, {method: 'POST', credentials: 'omit', body: JSON.stringify({k: S.key, action: action, data: data || {}})})
+    .then(function (r) { return r.json(); })
+    .then(function (r) {
+      if (!r) throw new Error('empty reply');
+      if (r.error) { var e = new Error(r.error); e.bad = !!r.bad; throw e; }
+      return r;
+    });
+}
+// A save's reply can come back before an older load's: the store with the higher revision wins.
+function newer(st) { return !S.d || !S.d.store || (st.rev || 0) >= (S.d.store.rev || 0); }
+function load() {
+  if (S.loading || !S.key) return;
+  S.loading = true; stamp();
+  var key = S.key;
+  run('load').then(function (r) {
+    S.loading = false;
+    if (key !== S.key) return load();
+    if (!newer(r.store)) r.store = S.d.store;
+    S.d = r; S.at = Date.now(); store('lts-k', S.key); keep(); render();
+  }, function (e) {
+    S.loading = false; stamp();
+    if (e.message === 'link') {
+      S.keys = S.keys.filter(function (k) { return k !== key; });
+      if (S.keys.length) { S.key = S.keys[0]; return load(); } // the Home Screen app's own link may be older than the one pasted into it
+      store('lts-k', null); store('lts-last', null); S.d = null; S.key = ''; S.hist = {};
+      return gate(true);
+    }
+    if (S.d) return toast('Couldn\'t refresh: ' + e.message);
+    $('wait').hidden = true; $('fail').hidden = false;
+    $('fail').textContent = 'Couldn\'t load: ' + e.message + '. Tap the refresh button to try again.';
+  });
+}
+function save(action, data) {
+  var btns = document.querySelectorAll('.page-bar .go, #sheet button');
+  btns.forEach(function (b) { b.disabled = true; });
+  toast('Saving…', true);
+  run(action, data).then(function (r) {
+    btns.forEach(function (b) { b.disabled = false; });
+    S.draft = null;
+    if (newer(r.store)) { S.d.store = r.store; keep(); }
+    closeAll(); render(); toast(r.dup ? 'Already saved' : 'Saved');
+  }, function (e) {
+    btns.forEach(function (b) { b.disabled = false; });
+    if (/changed on another device/.test(e.message)) {
+      closeAll(); toast('That changed on another device. Here is the new copy.');
+      return run('data').then(function (r) { if (newer(r.store)) { S.d.store = r.store; keep(); } render(); }, function () {});
+    }
+    // No reply is not "not saved": the save may have landed. Saving again sends the same id, so it can't count twice.
+    toast(e.bad ? 'Not saved: ' + e.message : 'Couldn\'t confirm it saved. Tap Save again: it won\'t be added twice.');
+  });
+}
+
+// ---------- drawing ----------
+function snapMonth() { return S.d && S.d.now ? istOf(Date.parse(S.d.now)).toISOString().slice(0, 7) : thisMonth(); }
+function stamp() {
+  $('rl').classList.toggle('spin', S.loading);
+  if (S.loading && !S.d) { $('stamp').textContent = ''; return; }
+  if (!S.at) { $('stamp').textContent = ''; return; }
+  var t = istOf(S.at).toISOString(), d = t.slice(0, 10);
+  $('stamp').textContent = S.loading ? 'Refreshing…' : 'Updated ' + (d === today() ? '' : dayLabel(d) + ', ') + t.slice(11, 16);
+}
+function row(o) { // {name, detail, fig, figSmall, off, act, cls, chev}
+  var inner = '<span class="main"><span class="name">' + o.name + '</span>' + (o.detail ? '<span class="detail">' + o.detail + '</span>' : '') + '</span>' +
+    '<span class="fig' + (o.figCls ? ' ' + o.figCls : '') + '">' + o.fig + (o.figSmall ? '<small>' + o.figSmall + '</small>' : '') + '</span>' + (o.act ? '<span class="chev" aria-hidden="true"></span>' : '');
+  var cls = 'row' + (o.off ? ' off' : '') + (o.cls ? ' ' + o.cls : '');
+  return o.act ? '<button type="button" class="' + cls + '" data-act="' + esc(o.act) + '">' + inner + '</button>' : '<div class="' + cls + '">' + inner + '</div>';
+}
+function ranks(list, color, max) {
+  max = max || Math.max.apply(null, list.map(function (x) { return x.amount; }).concat(1));
+  return list.map(function (x) {
+    return '<div class="rank"><div class="rank-top"><span>' + esc(x.name) + '</span><span>' + inr(x.amount) + '</span></div>' +
+      (x.sub ? '<div class="rank-sub">' + esc(x.sub) + '</div>' : '') +
+      '<div class="rank-bar"><i style="width:' + (100 * x.amount / max).toFixed(1) + '%;background:' + color + '"></i></div></div>';
+  }).join('');
+}
+function compute() {
+  var d = S.d, month = snapMonth(), st = d.store;
+  var now = month === thisMonth() ? istNow() : new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0, 12));
+  var spends = calcSpends(d.alerts, st.spends, st.emis, st.skips, d.jarvis, month);
+  var credits = calcCredits(d.credits || [], st.spends, st.skips, month);
+  var emisNow = calcEmis(st.emis, d.jarvis, month);
+  return {month: month, now: now, spends: spends, credits: credits, emis: emisNow, m: calcMonth(emisNow, spends, credits, now), flow: calcFlow(spends, credits), shops: calcShops(spends)};
+}
+function render() {
+  if (!S.d) return;
+  S.view = compute();
+  $('wait').hidden = true; $('fail').hidden = true; $('gate').hidden = true; $('tabs').hidden = false;
+  ['overview', 'spends', 'emis', 'insights'].forEach(function (t) { $('v-' + t).hidden = t !== S.tab; });
+  document.querySelectorAll('#tabs button').forEach(function (b) { var on = b.dataset.tab === S.tab; b.classList.toggle('on', on); b.setAttribute('aria-current', on ? 'page' : 'false'); });
+  $('title').textContent = {overview: MONTHS[+S.view.month.slice(5, 7) - 1], spends: 'Spends', emis: 'EMIs and fixed costs', insights: 'Insights'}[S.tab];
+  $('trunc').hidden = !S.d.truncated;
+  ({overview: drawOverview, spends: drawSpends, emis: drawEmis, insights: drawInsights})[S.tab]();
+  stamp();
+}
+
+function drawOverview() {
+  var v = S.view, r = v.m, over = r.left < 0, room = r.budget + r.received;
+  $('hero').classList.toggle('over', over);
+  $('heroLabel').innerHTML = over
+    ? '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5 15 14H1z" opacity=".18"/><path d="M8 1.5 15 14H1zm0 4v4m0 2v.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Over budget'
+    : 'Left to spend';
+  $('figure').textContent = inr(Math.abs(r.left));
+  $('perDay').textContent = over ? 'EMIs and fixed costs alone take ' + inr(r.emis) + ' of the ' + inr(r.budget) + ' budget.'
+    : inr(r.per_day) + ' a day for the ' + r.days_left + ' days left';
+  var total = Math.max(room, r.emis + r.spent) || 1, w = function (x) { return (100 * Math.max(0, x) / total).toFixed(2) + '%'; };
+  $('meter').innerHTML = '<i style="width:' + w(Math.min(r.emis, total)) + ';background:var(--emi)"></i><i style="width:' + w(r.spent) + ';background:var(--spent)"></i>';
+  $('meter').setAttribute('aria-label', 'EMIs and fixed costs ' + inr(r.emis) + ', spent ' + inr(r.spent) + ', budget ' + inr(room));
+  $('meterKey').innerHTML = '<li><i class="sw" style="background:var(--emi)"></i>EMIs and fixed costs</li><li><i class="sw" style="background:var(--spent)"></i>Spent</li>' +
+    (over ? '<li><i class="key-line"></i>Budget</li>' : '<li><i class="sw" style="background:var(--track)"></i>Left</li>');
+  $('mark').hidden = !over;
+  if (over) $('mark').style.left = w(room);
+  $('sum').innerHTML =
+    row({name: 'Monthly budget', detail: 'Salary ' + inr(r.salary) + ' less ' + inr(r.maa) + ' to Maa and ' + inr(r.invest) + ' invested', fig: inr(r.budget)}) +
+    row({name: 'EMIs and fixed costs', detail: v.emis.length + ' this month', fig: '− ' + inr(r.emis), act: 'tab:emis'}) +
+    row({name: 'Spent', detail: v.spends.filter(function (s) { return s.counted; }).length + ' spends so far', fig: '− ' + inr(r.spent), act: 'tab:spends'}) +
+    (r.received || v.credits.length ? row({name: 'Came in', detail: 'Counted toward what\'s left', fig: '+ ' + inr(r.received), figCls: 'in', act: 'seg:in'}) : '') +
+    row({name: over ? 'Over budget' : 'Left to spend', fig: inr(Math.abs(r.left)), cls: 'total', figCls: over ? '' : ''});
+  var f = v.flow;
+  var inDetail = f.inTotal ? (f.inCounted ? inr(f.inCounted) + ' counted' : 'Nothing counted') + f.inLeft.map(function (p) { return ', ' + inr(p[1]) + ' ' + p[0].split(',')[0].split(':')[0]; }).join('') : 'Nothing yet';
+  var outDetail = f.out.map(function (p) { return inr(p[1]) + ' ' + p[0]; }).join(', ') || 'Nothing yet';
+  $('flow').innerHTML = row({name: 'Credited', detail: esc(inDetail), fig: '+ ' + inr(f.inTotal, true), figCls: 'in', act: 'seg:in'}) +
+    row({name: 'Debited', detail: esc(outDetail), fig: inr(f.outTotal, true), act: 'seg:all'});
+  var top = v.shops.slice(0, 5).map(function (g) { return {name: nice(g.shop), amount: g.amount, sub: g.count === 1 ? '1 spend, ' + dayLabel(g.last) : g.count + ' spends, last ' + dayLabel(g.last)}; });
+  $('topShops').innerHTML = top.length ? ranks(top, 'var(--spent)', v.shops[0].amount) : '<p class="empty">No spending yet this month.</p>';
+}
+
+function drawSpends() {
+  var v = S.view, body = '';
+  document.querySelectorAll('#spendSeg button').forEach(function (b) { b.classList.toggle('on', b.dataset.s === S.seg); b.setAttribute('aria-selected', String(b.dataset.s === S.seg)); });
+  if (S.seg === 'shops') {
+    var list = v.shops.map(function (g) { return {name: nice(g.shop), amount: g.amount, sub: g.count === 1 ? '1 spend, ' + dayLabel(g.last) : g.count + ' spends, last ' + dayLabel(g.last)}; });
+    body = '<div class="section-head"><h2>' + inr(v.m.spent) + ' spent</h2><button type="button" class="pill" data-add>Add</button></div>' +
+      '<div class="panel">' + (list.length ? ranks(list, 'var(--spent)') : '<p class="empty">No spending yet this month.</p>') + '</div>';
+    $('spendFoot').textContent = 'Card bill payments, money to Maa, investments, and EMIs and subscriptions already in EMIs and fixed costs are left out. The Scapia business card isn\'t read. AmEx sends no alerts, so add AmEx spends by hand.';
+  } else {
+    var rows = S.seg === 'in' ? v.credits : v.spends, days = {}, order = [];
+    rows.forEach(function (r) { if (!days[r.date]) { days[r.date] = []; order.push(r.date); } days[r.date].push(r); });
+    body = '<div class="section-head"><h2>' + (S.seg === 'in' ? '+ ' + inr(v.m.received) + ' counted' : inr(v.m.spent) + ' spent') + '</h2><button type="button" class="pill" data-add>Add</button></div>' +
+      '<div class="panel">' + (order.length ? order.map(function (date) {
+        var list = days[date], tot = list.filter(function (r) { return r.counted; }).reduce(function (s, r) { return s + r.amount; }, 0);
+        return '<div class="day-head"><span>' + (date === today() ? 'Today' : weekday(date) + ', ' + dayLabel(date)) + '</span><span class="num">' + (S.seg === 'in' ? '+ ' : '') + inr(tot) + '</span></div>' +
+          list.map(function (r) {
+            return row({name: esc(nice(r.name)), detail: esc(r.counted ? r.card : r.card + ', ' + r.why), fig: (r.came ? '+ ' : '') + inr(r.amount, true), figCls: r.came && r.counted ? 'in' : '', off: !r.counted, act: (r.came ? 'in:' : 'out:') + r.id});
+          }).join('');
+      }).join('') : '<p class="empty">' + (S.seg === 'in' ? 'Nothing has come in this month.' : 'No spending yet this month.') + '</p>') + '</div>';
+    $('spendFoot').textContent = S.seg === 'in'
+      ? 'Money in is read from HDFC\'s credit alerts on …5925; card refunds and cash send no alert, so add those with Add. Money from Maa, your own accounts, salary and investments isn\'t counted. Tap a row to count it or leave it out.'
+      : 'Tap a spend to turn it into an EMI or to leave it out. Greyed rows aren\'t counted, with the reason under the name.';
+  }
+  $('spendBody').innerHTML = body;
+}
+
+function drawEmis() {
+  var v = S.view, emi = v.emis.filter(function (e) { return e.ends; }), fixed = v.emis.filter(function (e) { return !e.ends; });
+  var sum = function (l) { return l.reduce(function (s, e) { return s + e.monthly; }, 0); };
+  var item = function (e) {
+    var bits = [e.day ? 'Due on the ' + ordinal(e.day) : '', e.ends ? 'last in ' + monthLabel(e.ends) : ''].filter(Boolean).join(', ');
+    return row({name: esc(e.name) + (e.estimate ? '<span class="chip">' + (e.monthly ? 'estimate' : 'amount needed') + '</span>' : ''), detail: esc(bits.charAt(0).toUpperCase() + bits.slice(1)), fig: inr(e.monthly, true), act: e.saved ? 'emi:' + e.id : ''});
+  };
+  $('emiBody').innerHTML =
+    '<div class="section-head"><h2>' + inr(sum(v.emis)) + ' this month</h2></div>' +
+    '<div class="section-head" style="margin-top:14px"><h2 style="font-size:15px;color:var(--ink2)">EMIs</h2><span class="aside">' + inr(sum(emi)) + '</span></div>' +
+    '<div class="panel">' + (emi.length ? emi.map(item).join('') : '<p class="empty">No EMIs this month.</p>') + '</div>' +
+    '<div class="section-head" style="margin-top:22px"><h2 style="font-size:15px;color:var(--ink2)">Fixed costs</h2><span class="aside">' + inr(sum(fixed)) + '</span></div>' +
+    '<div class="panel">' + (fixed.length ? fixed.map(item).join('') : '<p class="empty">No fixed costs.</p>') + '</div>';
+}
+
+// ---------- charts: hand-drawn SVG, thin marks, hairline grid, a tooltip on each mark and a table twin ----------
+function niceMax(v) { if (v <= 0) return 1; var p = Math.pow(10, Math.floor(Math.log10(v))), m = v / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p; }
+function barPath(x, y, w, h) { // 4px round at the data end, square at the baseline
+  var r = Math.min(4, w / 2, h);
+  return 'M' + x + ',' + (y + h) + 'V' + (y + r) + 'Q' + x + ',' + y + ' ' + (x + r) + ',' + y + 'H' + (x + w - r) + 'Q' + (x + w) + ',' + y + ' ' + (x + w) + ',' + (y + r) + 'V' + (y + h) + 'Z';
+}
+// items: [{label, tick, parts: [{v, color, name}], tip}]; o: {height, legend}
+function columnChart(host, items, o) {
+  var W = Math.max(260, host.clientWidth - 24), H = o.height || 170, L = 44, B = 22, T = 10, n = items.length;
+  var tot = function (it) { return it.parts.reduce(function (s, p) { return s + p.v; }, 0); };
+  var max = niceMax(Math.max.apply(null, items.map(tot).concat(0)));
+  var step = (W - L) / n, bw = Math.max(3, Math.min(24, step * 0.62)), y = function (v) { return T + (H - T - B) * (1 - v / max); };
+  var s = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(o.label) + '"><g class="grid">';
+  [0, 0.5, 1].forEach(function (f) { var yy = y(max * f).toFixed(1); s += '<line x1="' + L + '" x2="' + W + '" y1="' + yy + '" y2="' + yy + '"/><text x="' + (L - 6) + '" y="' + (+yy + 4) + '" text-anchor="end">' + short(max * f) + '</text>'; });
+  s += '</g>';
+  items.forEach(function (it, i) {
+    var cx = L + step * i + step / 2, x = cx - bw / 2, base = 0, segs = it.parts.filter(function (p) { return p.v > 0; });
+    s += '<g data-i="' + i + '">';
+    segs.forEach(function (p, j) {
+      var y0 = y(base + p.v), h = y(base) - y0 - (j ? 2 : 0); // 2px surface gap between stacked parts
+      if (h > 0) s += j === segs.length - 1 ? '<path class="bar" d="' + barPath(x, y0, bw, h) + '" fill="' + p.color + '"/>' : '<rect class="bar" x="' + x + '" y="' + y0 + '" width="' + bw + '" height="' + h + '" fill="' + p.color + '"/>';
+      base += p.v;
+    });
+    if (it.tick) s += '<text x="' + cx + '" y="' + (H - 6) + '" text-anchor="middle">' + esc(it.tick) + '</text>';
+    s += '<rect class="hit" x="' + (L + step * i) + '" y="0" width="' + step + '" height="' + H + '"/></g>';
+  });
+  s += '<line class="axis" x1="' + L + '" x2="' + W + '" y1="' + y(0) + '" y2="' + y(0) + '" stroke="var(--ink3)"/></svg>';
+  var legend = o.legend ? '<ul class="legend" style="margin:0 4px 8px">' + o.legend.map(function (l) { return '<li><i class="sw" style="background:' + l[1] + '"></i>' + esc(l[0]) + '</li>'; }).join('') + '</ul>' : '';
+  host.innerHTML = '<div class="chart">' + legend + s + '<div class="tip" hidden></div></div>' + (o.note ? '<p class="chart-note">' + o.note + '</p>' : '') +
+    '<div style="padding:0 12px 10px"><button type="button" class="link" data-table>Show as a table</button></div><table class="tbl" hidden><thead><tr>' +
+    o.columns.map(function (c) { return '<th>' + esc(c) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+    items.map(function (it) { return '<tr>' + it.table.map(function (c) { return '<td>' + esc(c) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table>';
+  var chart = host.querySelector('.chart'), tip = host.querySelector('.tip'), svg = host.querySelector('svg');
+  var showTip = function (g) {
+    var i = +g.dataset.i, it = items[i], box = svg.getBoundingClientRect(), sx = box.width / W;
+    host.querySelectorAll('.bar.lit').forEach(function (b) { b.classList.remove('lit'); });
+    g.querySelectorAll('.bar').forEach(function (b) { b.classList.add('lit'); });
+    tip.innerHTML = it.tip; tip.hidden = false;
+    var cx = (L + step * i + step / 2) * sx + svg.offsetLeft, top = y(tot(it)) * sx + svg.offsetTop - 8;
+    tip.style.left = Math.max(70, Math.min(chart.clientWidth - 70, cx)) + 'px'; tip.style.top = Math.max(48, top) + 'px';
+  };
+  svg.addEventListener('pointerdown', function (e) { var g = e.target.closest('g[data-i]'); if (g) showTip(g); });
+  svg.addEventListener('pointermove', function (e) { if (e.pointerType === 'mouse') { var g = e.target.closest('g[data-i]'); if (g) showTip(g); } });
+  svg.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') { tip.hidden = true; host.querySelectorAll('.bar.lit').forEach(function (b) { b.classList.remove('lit'); }); } });
+}
+document.addEventListener('pointerdown', function (e) {
+  if (e.target.closest('.chart svg')) return;
+  document.querySelectorAll('.tip').forEach(function (t) { t.hidden = true; });
+  document.querySelectorAll('.bar.lit').forEach(function (b) { b.classList.remove('lit'); });
+});
+
+function drawInsights() {
+  var v = S.view, m = v.month, last = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 0)).getUTCDate();
+  var counted = v.spends.filter(function (s) { return s.counted; });
+  var daily = calcDaily(v.spends, m, last), upto = m === thisMonth() ? +today().slice(8, 10) : last;
+  var big = daily.slice().sort(function (a, b) { return b.amount - a.amount; })[0];
+  var avg = v.m.spent / Math.max(1, upto);
+  $('kpis').innerHTML =
+    '<div class="tile"><p>Spent so far</p><b>' + inr(v.m.spent) + '</b><small>' + counted.length + ' spends</small></div>' +
+    '<div class="tile"><p>Daily average</p><b>' + inr(avg) + '</b><small>over ' + upto + ' day' + (upto === 1 ? '' : 's') + '</small></div>' +
+    '<div class="tile"><p>Biggest day</p><b>' + (big && big.amount ? inr(big.amount) : '—') + '</b><small>' + (big && big.amount ? weekday(big.date) + ', ' + dayLabel(big.date) : 'nothing yet') + '</small></div>' +
+    '<div class="tile"><p>EMIs and fixed costs</p><b>' + inr(v.m.emis) + '</b><small>' + Math.round(100 * v.m.emis / v.m.budget) + '% of the budget</small></div>';
+  $('dailyAside').textContent = MONTHS[+m.slice(5, 7) - 1];
+  columnChart($('c-daily'), daily.map(function (d, i) {
+    var day = i + 1;
+    return {tick: day === 1 || day % 5 === 0 ? String(day) : '', parts: [{v: d.amount, color: 'var(--spent)'}],
+      tip: '<b>' + inr(d.amount) + '</b>' + weekday(d.date) + ', ' + dayLabel(d.date) + (d.count ? ', ' + d.count + ' spend' + (d.count > 1 ? 's' : '') : ''),
+      table: [dayLabel(d.date), d.count ? inr(d.amount) : '—']};
+  }), {label: 'Spending by day this month', columns: ['Day', 'Spent'], height: 160});
+
+  var months = [];
+  for (var i = 5; i >= 1; i--) months.push(addMonths(m, -i));
+  var st = S.d.store, missing = months.filter(function (x) { return !S.hist[x]; });
+  var monthly = months.map(function (x) {
+    var h = S.hist[x];
+    var amt = h ? calcSpends(h.alerts, st.spends, st.emis, st.skips, S.d.jarvis, x).filter(function (s) { return s.counted; }).reduce(function (s, r) { return s + r.amount; }, 0) : 0;
+    return {month: x, amount: amt, known: !!h};
+  }).concat([{month: m, amount: v.m.spent, known: true, now: true}]);
+  columnChart($('c-monthly'), monthly.map(function (x) {
+    return {tick: MON[+x.month.slice(5, 7) - 1], parts: [{v: x.amount, color: 'var(--spent)'}],
+      tip: '<b>' + (x.known ? inr(x.amount) : 'Reading…') + '</b>' + MONTHS[+x.month.slice(5, 7) - 1] + ' ' + x.month.slice(0, 4) + (x.now ? ', so far' : ''),
+      table: [MONTHS[+x.month.slice(5, 7) - 1] + ' ' + x.month.slice(0, 4), x.known ? inr(x.amount) + (x.now ? ' so far' : '') : 'reading'] };
+  }), {label: 'Spending by month', columns: ['Month', 'Spent'], height: 160,
+    note: missing.length ? 'Reading ' + missing.map(function (x) { return MON[+x.slice(5, 7) - 1]; }).join(', ') + ' from Gmail. The first time takes about a minute a month.' : 'Counted with today\'s rules. AmEx spends count only if added by hand.'});
+  if (missing.length) loadHistory(missing);
+
+  var ahead = calcAhead(st.emis, S.d.jarvis, m, 12);
+  columnChart($('c-ahead'), ahead.map(function (x) {
+    return {tick: MON[+x.month.slice(5, 7) - 1], parts: [{v: x.emi, color: 'var(--emi)'}, {v: x.fixed, color: 'var(--fixed)'}],
+      tip: '<b>' + inr(x.emi + x.fixed) + '</b>' + MONTHS[+x.month.slice(5, 7) - 1] + ' ' + x.month.slice(0, 4) + '<br><span class="k" style="background:var(--emi)"></span>EMIs ' + inr(x.emi) + '<br><span class="k" style="background:var(--fixed)"></span>Fixed costs ' + inr(x.fixed),
+      table: [monthLabel(x.month), inr(x.emi), inr(x.fixed), inr(x.emi + x.fixed)]};
+  }), {label: 'EMIs and fixed costs for the next 12 months', columns: ['Month', 'EMIs', 'Fixed', 'Total'], height: 170,
+    legend: [['EMIs', 'var(--emi)'], ['Fixed costs', 'var(--fixed)']], note: 'From the EMIs saved here and Jarvis\'s letters. New EMIs will add to the later months.'});
+
+  var shops = v.shops.slice(0, 8).map(function (g) { return {name: nice(g.shop), amount: g.amount, sub: g.count + ' spend' + (g.count > 1 ? 's' : '')}; });
+  var rest = v.shops.slice(8).reduce(function (s, g) { return s + g.amount; }, 0);
+  if (rest) shops.push({name: 'Everything else', amount: rest, sub: (v.shops.length - 8) + ' more shops'});
+  $('c-shops').innerHTML = shops.length ? ranks(shops, 'var(--spent)') : '<p class="empty">No spending yet this month.</p>';
+  var cards = calcCards(v.spends);
+  $('c-cards').innerHTML = cards.length ? ranks(cards.map(function (c) { return {name: c.name, amount: c.amount, sub: Math.round(100 * c.amount / Math.max(1, v.m.spent)) + '% of spending'}; }), 'var(--spent)') : '<p class="empty">No spending yet this month.</p>';
+}
+// Past months for the monthly chart, one at a time; each is read from Gmail once and then kept on the server.
+function loadHistory(list) {
+  if (S.histBusy) return;
+  S.histBusy = true;
+  var next = function () {
+    var ym = list.shift();
+    if (!ym) { S.histBusy = false; keep(); if (S.tab === 'insights') render(); return; }
+    run('month', {month: ym}).then(function (r) { S.hist[ym] = {alerts: r.alerts, credits: r.credits}; if (S.tab === 'insights') render(); next(); },
+      function () { S.histBusy = false; });
+  };
+  next();
+}
+var TT;
+function toast(t, stay) {
+  var e = $('toast');
+  e.textContent = t; e.hidden = false;
+  clearTimeout(TT);
+  if (!stay) TT = setTimeout(function () { e.hidden = true; }, 3200);
+}
+
+// ---------- the app's own dropdown and calendar (Hisaab's monthBox and dateBox) ----------
+function pickBox(name, opts, sel) {
+  var cur = opts.filter(function (o) { return o[0] === sel; })[0] || opts[0];
+  return '<div class="dd"><button type="button" class="dd-b" aria-haspopup="listbox" aria-expanded="false"><span>' + esc(cur[1]) + '</span><i></i></button>' +
+    '<input type="hidden" name="' + name + '" value="' + esc(cur[0]) + '"><div class="dd-m" role="listbox">' + opts.map(function (o) {
+      return '<button type="button" class="dd-o' + (o[0] === cur[0] ? ' on' : '') + '" role="option" aria-selected="' + (o[0] === cur[0]) + '" data-v="' + esc(o[0]) + '">' + esc(o[1]) + '</button>';
+    }).join('') + '</div></div>';
+}
+function months(a, b) { var out = []; for (var m = a; m <= b; m = addMonths(m, 1)) out.push([m, MON[+m.slice(5, 7) - 1] + ' ' + m.slice(0, 4)]); return out; }
+function dateBox(name, v, min, max) {
+  return '<div class="dd dp" data-min="' + min + '" data-max="' + max + '"><button type="button" class="dd-b" aria-haspopup="dialog" aria-expanded="false"><span>' + dayLabel(v) + '</span><i></i></button>' +
+    '<input type="hidden" name="' + name + '" value="' + v + '"><div class="dd-m"></div></div>';
+}
+function calDraw(dd, v) {
+  var min = dd.dataset.min, max = dd.dataset.max, sel = dd.querySelector('input').value;
+  v = v < min.slice(0, 7) ? min.slice(0, 7) : v > max.slice(0, 7) ? max.slice(0, 7) : v;
+  dd.dataset.view = v;
+  var y = +v.slice(0, 4), mo = +v.slice(5, 7), lead = (new Date(y, mo - 1, 1).getDay() + 6) % 7, n = new Date(y, mo, 0).getDate(); // weeks start on Monday
+  var h = '<div class="dp-h"><button type="button" class="dp-nav" data-step="-1" aria-label="Previous month"' + (v <= min.slice(0, 7) ? ' disabled' : '') + '>‹</button><b>' +
+    MONTHS[mo - 1] + ' ' + y + '</b><button type="button" class="dp-nav" data-step="1" aria-label="Next month"' + (v >= max.slice(0, 7) ? ' disabled' : '') + '>›</button></div><div class="dp-g">' +
+    ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map(function (w) { return '<span class="dp-w">' + w + '</span>'; }).join('') + new Array(lead + 1).join('<span></span>');
+  for (var k = 1; k <= n; k++) {
+    var ds = v + '-' + (k < 10 ? '0' : '') + k;
+    h += '<button type="button" class="dp-d' + (ds === sel ? ' on' : '') + (ds === today() ? ' now' : '') + '" data-d="' + ds + '"' + (ds < min || ds > max ? ' disabled' : '') + '>' + k + '</button>';
+  }
+  dd.querySelector('.dd-m').innerHTML = h + '</div>';
+}
+function ddShow(dd, on) {
+  dd.classList.toggle('open', on);
+  dd.querySelector('.dd-b').setAttribute('aria-expanded', String(on));
+  if (!on) return;
+  var m = dd.querySelector('.dd-m'), o = m.querySelector('.dd-o.on');
+  m.style.left = '';
+  var over = m.getBoundingClientRect().right - document.documentElement.clientWidth + 8;
+  if (over > 0) m.style.left = -over + 'px'; // a list or calendar in a right-hand box would run off the screen
+  if (o) m.scrollTop = o.offsetTop - m.clientHeight / 2 + o.offsetHeight / 2;
+  if (m.scrollIntoView) m.scrollIntoView({block: 'nearest'});
+}
+// A touch outside an open list closes it (pointerdown: iPhone Safari sends no click for a tap on plain page).
+document.addEventListener('pointerdown', function (e) { var o = document.querySelector('.dd.open'); if (o && !o.contains(e.target)) ddShow(o, false); });
+document.addEventListener('click', function (e) {
+  var t = e.target, dd = t.closest('.dd'), b = t.closest('.dd-b'), o = t.closest('.dd-o'), n = t.closest('.dp-nav'), dy = t.closest('.dp-d');
+  if (b) { var on = !dd.classList.contains('open'); if (on && dd.classList.contains('dp')) calDraw(dd, dd.querySelector('input').value.slice(0, 7)); return ddShow(dd, on); }
+  if (n) return calDraw(dd, addMonths(dd.dataset.view, +n.dataset.step));
+  if (dy) { ddShow(dd, false); dd.querySelector('input').value = dy.dataset.d; dd.querySelector('.dd-b span').textContent = dayLabel(dy.dataset.d); return; }
+  if (o) {
+    ddShow(dd, false);
+    dd.querySelector('input').value = o.dataset.v; dd.querySelector('.dd-b span').textContent = o.textContent;
+    dd.querySelectorAll('.dd-o').forEach(function (x) { x.classList.toggle('on', x === o); x.setAttribute('aria-selected', String(x === o)); });
+    return;
+  }
+  var tb = t.closest('[data-table]');
+  if (tb) { var tbl = tb.parentNode.nextElementSibling; tbl.hidden = !tbl.hidden; tb.textContent = tbl.hidden ? 'Show as a table' : 'Hide the table'; return; }
+  var tab = t.closest('[data-tab]');
+  if (tab) return go(tab.dataset.tab);
+  var g = t.closest('[data-go]');
+  if (g) return go(g.dataset.go);
+  var sg = t.closest('#spendSeg button');
+  if (sg) { S.seg = sg.dataset.s; return render(); }
+  if (t.closest('[data-add]')) return addMenu();
+  if (t.closest('[data-close]')) return closeAll();
+  var a = t.closest('[data-act]');
+  if (a && a.dataset.act) act(a.dataset.act);
+});
+function go(tab, seg) { S.tab = tab; if (seg) S.seg = seg; closeAll(); render(); window.scrollTo(0, 0); }
+
+// ---------- actions: a sheet of choices per row, full pages for adding and editing ----------
+function closeAll() { ['sheet', 'scrim', 'p-spend', 'p-emi'].forEach(function (id) { $(id).hidden = true; }); }
+function sheet(title, acts) {
+  closeAll();
+  $('sheetActs').innerHTML = (title ? '<p class="what">' + esc(title) + '</p>' : '') + acts.map(function (a, i) {
+    return '<button type="button" class="act' + (a.danger ? ' danger' : '') + '" data-sheet="' + i + '">' + esc(a.label) + '</button>';
+  }).join('');
+  $('sheetActs').querySelectorAll('[data-sheet]').forEach(function (b) { b.onclick = acts[+b.dataset.sheet].run; });
+  $('sheet').hidden = $('scrim').hidden = false;
+}
+$('scrim').onclick = closeAll;
+function act(a) {
+  var i = a.indexOf(':'), kind = a.slice(0, i), id = a.slice(i + 1);
+  if (kind === 'tab') return go(id);
+  if (kind === 'seg') return go('spends', id);
+  if (kind === 'emi') {
+    var doc = S.d.store.emis.filter(function (x) { return x.id === id; })[0];
+    if (doc) openEmi('edit', doc);
+    return;
+  }
+  var r = (kind === 'in' ? S.view.credits : S.view.spends).filter(function (x) { return x.id === id; })[0];
+  if (!r) return;
+  if (r.why === 'moved to EMI') {
+    var e = S.d.store.emis.filter(function (x) { return x.txn === r.id && x.removed !== true; })[0];
+    if (e) openEmi('edit', e);
+    return;
+  }
+  S.picked = r;
+  var acts = [];
+  if (r.counted && !r.came) acts.push({label: 'Turn into an EMI', run: function () { var from = r.date.slice(0, 7); openEmi('move', {name: nice(r.name), from: from, to: addMonths(from, 2), txn: r.id}); }});
+  acts.push(r.counted ? {label: 'Don\'t count it', run: function () { mark(true); }} : {label: 'Count it', run: function () { mark(false); }});
+  if (r.hand) acts.push({label: 'Remove', danger: true, run: drop});
+  sheet(nice(r.name) + ', ' + (r.came ? '+ ' : '') + inr(r.amount, true) + ' on ' + dayLabel(r.date), acts);
+}
+// skip: true leaves a spend or money in out; skip: false counts it even where a rule would leave it out. The skip row's
+// version goes along, so a retried old choice can't undo a newer one.
+function mark(skip) {
+  var r = S.picked, doc = S.d.store.skips.filter(function (x) { return x.id === r.id; })[0];
+  save('skip', {id: r.id, v: doc ? doc.v || 0 : 0, skip: skip, name: r.name, amount: r.amount, date: r.date});
+}
+function drop() {
+  var doc = S.d.store.spends.filter(function (x) { return x.id === S.picked.id; })[0];
+  if (doc) save('saveSpend', {id: doc.id, v: doc.v || 0, row: Object.assign(bare(doc), {removed: true})});
+}
+function bare(doc) { var row = Object.assign({}, doc); delete row.id; delete row.v; return row; }
+function addMenu() {
+  sheet('Add something the alerts don\'t show', [
+    {label: 'A cash or AmEx spend', run: function () { openSpend(''); }},
+    {label: 'Money that came in', run: function () { openSpend('in'); }}
+  ]);
+}
+function openSpend(dir) {
+  closeAll();
+  var f = $('spendForm');
+  f.reset();
+  S.dir = dir;
+  S.draft = rid('s'); // kept until saved, so a retried save lands once
+  $('spendTitle').textContent = dir ? 'Add money in' : 'Add a spend';
+  $('spendWhat').textContent = dir ? 'From' : 'What';
+  f.elements.name.placeholder = dir ? 'Refund from UNIQLO, cash from a friend…' : 'Petrol, dinner…';
+  $('paidLabel').textContent = dir ? 'Came into' : 'Paid with';
+  $('paid').innerHTML = (dir ? ['Card refund', 'Cash', 'Bank'] : ['AmEx', 'Cash', 'Other']).map(function (x, i) { return '<button type="button"' + (i ? '' : ' class="on"') + '>' + x + '</button>'; }).join('');
+  $('dayBox').innerHTML = dateBox('date', today(), thisMonth() + '-01', today());
+  $('p-spend').hidden = false;
+  setTimeout(function () { f.elements.name.focus(); }, 50);
+}
+$('paid').onclick = function (e) {
+  var b = e.target.closest('button');
+  if (b) this.querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x === b); });
+};
+function saveSpend() {
+  var el = $('spendForm').elements, amount = Number(el.amount.value);
+  if (!el.name.value.trim()) return el.name.focus();
+  if (!(amount > 0)) return el.amount.focus();
+  var row = {name: el.name.value.trim(), amount: amount, date: el.date.value, card: $('paid').querySelector('.on').textContent};
+  if (S.dir) row.dir = 'in';
+  save('saveSpend', {id: S.draft, v: 0, row: row});
+}
+$('spendSave').onclick = saveSpend;
+$('spendForm').onsubmit = function (e) { e.preventDefault(); saveSpend(); };
+function openEmi(mode, doc) {
+  closeAll();
+  var f = $('emiForm'), from = doc.from || thisMonth(), to = doc.to || '';
+  var a = addMonths(thisMonth(), -12), b = addMonths(thisMonth(), 48);
+  S.editing = mode === 'edit' ? doc : null;
+  S.draft = mode === 'edit' ? null : rid('e'); // kept until saved, so a retried save lands once
+  S.txn = doc.txn || '';
+  $('emiTitle').textContent = {new: 'New EMI', edit: 'Edit EMI', move: 'Turn into an EMI'}[mode];
+  f.elements.name.value = doc.name || '';
+  f.elements.monthly.value = doc.monthly ? doc.monthly : '';
+  var span = months(from < a ? from : a, to > b ? to : b); // a saved month outside the usual span stays pickable
+  $('fromBox').innerHTML = pickBox('from', span, from);
+  $('toBox').innerHTML = pickBox('to', [['', 'No end (fixed cost)']].concat(span), to);
+  $('emiRemove').hidden = mode !== 'edit';
+  $('p-emi').hidden = false;
+  setTimeout(function () { (mode === 'new' ? f.elements.name : f.elements.monthly).focus(); }, 50);
+}
+function saveEmi() {
+  var el = $('emiForm').elements;
+  var row = Object.assign(bare(S.editing || {}), {name: el.name.value.trim(), monthly: Number(el.monthly.value), from: el.from.value, to: el.to.value, estimate: false});
+  delete row.note;
+  if (S.txn) row.txn = S.txn;
+  if (!row.name) return el.name.focus();
+  if (!(el.monthly.value !== '' && row.monthly >= 0)) return el.monthly.focus();
+  if (row.to && row.to < row.from) return toast('The last month is before the first');
+  save('saveEmi', {id: S.editing ? S.editing.id : S.draft, v: S.editing ? S.editing.v || 0 : 0, row: row});
+}
+$('emiSave').onclick = saveEmi;
+$('emiForm').onsubmit = function (e) { e.preventDefault(); saveEmi(); };
+$('emiRemove').onclick = function () { save('saveEmi', {id: S.editing.id, v: S.editing.v || 0, row: Object.assign(bare(S.editing), {removed: true})}); };
+$('addEmi').onclick = function () { openEmi('new', {}); };
+$('rl').onclick = function () { load(); };
+
+// ---------- the private link ----------
+// The key rides in the link's #k=, never in this file. A Home Screen app may start without it (or with an older
+// one): then it asks for the link once, and the pasted key wins on later starts.
+function gate(bad) {
+  ['wait', 'fail'].forEach(function (id) { $(id).hidden = true; });
+  ['overview', 'spends', 'emis', 'insights'].forEach(function (t) { $('v-' + t).hidden = true; });
+  $('tabs').hidden = true; $('gate').hidden = false; $('title').textContent = 'Left to Spend';
+  if (bad) toast('That link didn\'t open your data');
+}
+function useLink(text) {
+  var m = /[#&]k=([\w-]+)/.exec(text || '');
+  if (!m) return toast('That isn\'t the full link');
+  S.keys = [m[1]]; S.key = m[1];
+  history.replaceState(null, '', location.pathname + location.search + '#k=' + m[1]);
+  $('gate').hidden = true; $('wait').hidden = false; load();
+}
+$('useLink').onclick = function () { useLink($('paste').value); };
+$('pasteBtn').onclick = function () {
+  if (!navigator.clipboard || !navigator.clipboard.readText) return toast('Long-press the box and choose Paste');
+  navigator.clipboard.readText().then(function (t) { $('paste').value = t; useLink(t); }, function () { toast('Long-press the box and choose Paste'); });
+};
+$('copy').onclick = function () {
+  navigator.clipboard.writeText(location.href).then(function () { toast('Link copied'); }, function () { toast('Couldn\'t copy: use Share, then Copy'); });
+};
+$('tipDone').onclick = function () { $('tip').hidden = true; try { localStorage.setItem('lts-tip', '1'); } catch (e) {} };
+
+// Back in the app, or still open past midnight on the 1st: fresh numbers (an earlier month's are never shown as this one's).
+function stale() { return S.key && !S.loading && (snapMonth() !== thisMonth() || Date.now() - S.at > 30 * 60000); }
+document.addEventListener('visibilitychange', function () {
+  if (!document.hidden && S.key && (Date.now() - S.at > 60000 || snapMonth() !== thisMonth())) load();
+});
+setInterval(function () { if (!document.hidden && stale()) load(); }, 60000);
+addEventListener('resize', function () { if (S.d && S.tab === 'insights') render(); });
+(function start() {
+  var m = /(?:^|&)k=([\w-]+)/.exec(location.hash.slice(1)), saved = stored('lts-k'), last = null, tip = false;
+  if (!STANDALONE) { store('lts-k', null); store('lts-last', null); } // nothing of his stays in a browser tab's storage
+  try { last = JSON.parse(stored('lts-last') || 'null'); tip = !localStorage.getItem('lts-tip'); } catch (e) {}
+  S.keys = (STANDALONE ? [saved, m && m[1]] : [m && m[1], saved]).filter(function (k, i, a) { return k && a.indexOf(k) === i; });
+  $('tip').hidden = !(tip && m && !STANDALONE && /iPhone|iPad/.test(navigator.userAgent));
+  if (!S.keys.length) return gate(false);
+  S.key = S.keys[0];
+  if (last && last.d && last.key === S.key) { S.d = last.d; S.at = last.at; S.hist = last.hist || {}; render(); }
+  load();
+})();
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
