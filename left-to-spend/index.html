@@ -308,11 +308,16 @@ input::-webkit-inner-spin-button,input::-webkit-outer-spin-button{-webkit-appear
     <label class="field"><span>Name</span><input name="name" maxlength="120" autocomplete="off"></label>
     <label class="field"><span>Per month (₹)</span><input name="monthly" type="number" min="0" step="0.01" inputmode="decimal"></label>
     <div class="two"><div class="field"><span>First month</span><div id="fromBox"></div></div><div class="field"><span>Last month</span><div id="toBox"></div></div></div>
+    <label class="field"><span>Its payments are named</span><input name="match" maxlength="80" autocomplete="off" placeholder="Optional, e.g. ANTHROPIC | CLAUDE.AI"></label>
     <button type="button" class="btn wide danger" id="emiRemove" hidden>Remove this EMI</button>
     <button type="submit" hidden></button>
   </form>
 </div>
 
+<div class="page" id="p-emiview" hidden role="dialog" aria-modal="true" aria-labelledby="emiViewTitle">
+  <div class="page-bar"><button type="button" class="link" data-close>Back</button><h2 id="emiViewTitle">Details</h2><button type="button" class="link go" id="emiViewEdit">Edit</button></div>
+  <div class="page-body" id="emiViewBody"></div>
+</div>
 <div class="page" id="p-udhar" hidden role="dialog" aria-modal="true" aria-labelledby="udharTitle">
   <div class="page-bar"><button type="button" class="link" data-close>Cancel</button><h2 id="udharTitle">Add udhar</h2><button type="button" class="link go" id="udharSave">Save</button></div>
   <form class="page-body" id="udharForm" novalidate>
@@ -583,6 +588,30 @@ function calcCards(spends) {
   spends.filter(function (s) { return s.counted; }).forEach(function (s) { m[s.card] = (m[s.card] || 0) + s.amount; });
   return Object.keys(m).map(function (k) { return {name: k, amount: m[k]}; }).sort(function (a, b) { return b.amount - a.amount; });
 }
+// One EMI or fixed cost's story: the purchase it came from (its txn), each month from its first EMI to its last with
+// the payment seen for it, and every payment whose bank name holds one of its words ("ADITYA BIRLA" finds
+// ADITYABIRLACAPITAL). A payment belongs to the month whose due date is up to 20 days after it or 7 days before it.
+function calcEmiHistory(doc, alerts, month) {
+  var squash = function (x) { return String(x).toUpperCase().replace(/[^A-Z0-9]+/g, ''); };
+  var words = String(doc.match || '').split('|').map(squash).filter(Boolean), seen = {};
+  var all = alerts.filter(function (a) { if (!a || seen[a.id]) return false; seen[a.id] = true; return true; });
+  var bought = doc.txn ? all.filter(function (a) { return a.id === doc.txn; })[0] || null : null;
+  var paid = all.filter(function (a) { return a.id !== doc.txn && words.some(function (w) { return squash(a.name).indexOf(w) >= 0; }); })
+    .sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
+  var used = {}, months = [], day = 86400000;
+  for (var m = String(doc.from), k = 1; doc.to && m <= doc.to; m = addMonths(m, 1), k++) {
+    var last = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 0)).getUTCDate();
+    var due = doc.day ? m + '-' + ('0' + Math.min(doc.day, last)).slice(-2) : '';
+    var hit = paid.filter(function (x) {
+      if (used[x.id]) return false;
+      var t = Date.parse(String(x.date).slice(0, 10)), d = Date.parse(due);
+      return due ? t >= d - 20 * day && t <= d + 7 * day : String(x.date).slice(0, 7) === m;
+    })[0];
+    if (hit) used[hit.id] = true;
+    months.push({ym: m, n: k, due: due, state: m < month ? 'past' : m === month ? 'now' : 'next', paid: hit || null});
+  }
+  return {bought: bought, months: months, payments: paid.slice().reverse(), other: paid.filter(function (x) { return !used[x.id]; })};
+}
 // EMIs and fixed costs for each of the next n months: a fixed cost is a row with no last month.
 function calcAhead(emis, jarvis, from, n) {
   var out = [];
@@ -674,7 +703,7 @@ function stamp() {
 }
 function row(o) { // {name, detail, fig, figSmall, off, act, cls, chev}
   var inner = '<span class="main"><span class="name">' + o.name + '</span>' + (o.detail ? '<span class="detail">' + o.detail + '</span>' : '') + '</span>' +
-    '<span class="fig' + (o.figCls ? ' ' + o.figCls : '') + '">' + o.fig + (o.figSmall ? '<small>' + o.figSmall + '</small>' : '') + '</span>' + (o.act ? '<span class="chev" aria-hidden="true"></span>' : '');
+    '<span class="fig' + (o.figCls ? ' ' + o.figCls : '') + '">' + (o.fig || '') + (o.figSmall ? '<small>' + o.figSmall + '</small>' : '') + '</span>' + (o.act ? '<span class="chev" aria-hidden="true"></span>' : '');
   var cls = 'row' + (o.off ? ' off' : '') + (o.cls ? ' ' + o.cls : '');
   return o.act ? '<button type="button" class="' + cls + '" data-act="' + esc(o.act) + '">' + inner + '</button>' : '<div class="' + cls + '">' + inner + '</div>';
 }
@@ -801,7 +830,7 @@ function drawEmis() {
     // A row that is one month's instalment (its name says which, "EMI 1 of 3") is due once; the rest repeat to their last month.
     var bits = e.ends && e.starts === e.ends ? 'Due ' + (e.day ? 'on ' + e.day + ' ' : 'in ') + monthYear(e.ends)
       : [e.of > 1 ? 'EMI ' + e.nth + ' of ' + e.of : '', e.day ? 'due on the ' + ordinal(e.day) : '', e.ends ? 'last in ' + monthYear(e.ends) : ''].filter(Boolean).join(', ');
-    return row({name: esc(e.name) + (e.estimate ? '<span class="chip">' + (e.monthly ? 'estimate' : 'amount needed') + '</span>' : ''), detail: esc(bits.charAt(0).toUpperCase() + bits.slice(1)), fig: inr(e.monthly, true), act: e.saved ? 'emi:' + e.id : ''});
+    return row({name: esc(e.name) + (e.estimate ? '<span class="chip">' + (e.monthly ? 'estimate' : 'amount needed') + '</span>' : ''), detail: esc(bits.charAt(0).toUpperCase() + bits.slice(1)), fig: inr(e.monthly, true), act: e.saved ? 'emiview:' + e.id : ''});
   };
   $('emiBody').innerHTML =
     '<div class="section-head"><h2>' + inr(sum(v.emis)) + ' this month</h2></div>' +
@@ -937,6 +966,7 @@ function loadHistory(list) {
       if (r.left) { list.unshift(ym); return setTimeout(next, 30000); }
       S.hist[ym] = {alerts: r.alerts, credits: r.credits};
       if (S.tab === 'insights') render();
+      if (S.emiView && !$('p-emiview').hidden) drawEmiView();
       next();
     }, function () {
       list.unshift(ym);
@@ -1021,7 +1051,7 @@ document.addEventListener('click', function (e) {
 function go(tab, seg) { S.tab = tab; if (seg) S.seg = seg; closeAll(); render(); window.scrollTo(0, 0); }
 
 // ---------- actions: a sheet of choices per row, full pages for adding and editing ----------
-function closeAll() { ['sheet', 'scrim', 'p-spend', 'p-emi', 'p-udhar', 'p-person'].forEach(function (id) { $(id).hidden = true; }); }
+function closeAll() { ['sheet', 'scrim', 'p-spend', 'p-emi', 'p-udhar', 'p-person', 'p-emiview'].forEach(function (id) { $(id).hidden = true; }); }
 function sheet(title, acts) {
   closeAll();
   $('sheetActs').innerHTML = (title ? '<p class="what">' + esc(title) + '</p>' : '') + acts.map(function (a, i) {
@@ -1041,6 +1071,7 @@ function act(a) {
     return;
   }
   if (kind === 'person') return openPerson(id);
+  if (kind === 'emiview') return openEmiView(id);
   if (kind === 'udhar') { var ue = (S.d.store.udhar || []).filter(function (x) { return x.id === id; })[0]; if (ue) openUdhar('edit', ue); return; }
   var r = (kind === 'in' ? S.view.credits : S.view.spends).filter(function (x) { return x.id === id; })[0];
   if (!r) return;
@@ -1115,6 +1146,7 @@ function openEmi(mode, doc) {
   $('emiTitle').textContent = {new: 'New EMI', edit: 'Edit EMI', move: 'Turn into an EMI'}[mode];
   f.elements.name.value = doc.name || '';
   f.elements.monthly.value = doc.monthly ? doc.monthly : '';
+  f.elements.match.value = doc.match || '';
   var span = months(from < a ? from : a, to > b ? to : b); // a saved month outside the usual span stays pickable
   $('fromBox').innerHTML = pickBox('from', span, from);
   $('toBox').innerHTML = pickBox('to', [['', 'No end (fixed cost)']].concat(span), to);
@@ -1126,6 +1158,7 @@ function saveEmi() {
   var el = $('emiForm').elements;
   var row = Object.assign(bare(S.editing || {}), {name: el.name.value.trim(), monthly: Number(el.monthly.value), from: el.from.value, to: el.to.value, estimate: false});
   delete row.note;
+  if (el.match.value.trim()) row.match = el.match.value.trim(); else delete row.match;
   if (S.txn) row.txn = S.txn;
   if (!row.name) return el.name.focus();
   if (!(el.monthly.value !== '' && row.monthly >= 0)) return el.monthly.focus();
@@ -1137,6 +1170,51 @@ $('emiForm').onsubmit = function (e) { e.preventDefault(); saveEmi(); };
 $('emiRemove').onclick = function () { save('saveEmi', {id: S.editing.id, v: S.editing.v || 0, row: Object.assign(bare(S.editing), {removed: true})}); };
 $('addEmi').onclick = function () { openEmi('new', {}); };
 $('rl').onclick = function () { load(); };
+
+// ---------- an EMI's details: what it is, its months, the payments seen; Edit at the top ----------
+function openEmiView(id) {
+  closeAll();
+  S.emiView = id;
+  var months = []; for (var i = 1; i <= 6; i++) months.push(addMonths(snapMonth(), -i));
+  var missing = months.filter(function (x) { return !S.hist[x]; });
+  if (missing.length) loadHistory(missing); // its payments in past months come from the months' mails
+  drawEmiView();
+  $('p-emiview').hidden = false;
+}
+function drawEmiView() {
+  var doc = S.d.store.emis.filter(function (x) { return x.id === S.emiView; })[0];
+  if (!doc) return;
+  var alerts = [].concat(S.d.alerts || [], Object.keys(S.hist).reduce(function (a, k) { return a.concat(S.hist[k].alerts || []); }, []));
+  var h = calcEmiHistory(doc, alerts, snapMonth()), now = calcEmis([doc], [], snapMonth())[0];
+  var ref = /^(axis|icici|sbi|hdfc)-(\d+)$/.exec(doc.loan || '');
+  var when = function (d) { return dayLabel(d) + ' ' + String(d).slice(0, 4); };
+  var by = function (x) { return x.card + (x.ref ? ', ref ' + x.ref : ''); };
+  $('emiViewTitle').textContent = doc.to ? 'EMI' : 'Fixed cost';
+  var top = row({name: esc(doc.name), fig: inr(doc.monthly, true), cls: 'total'}) +
+    (doc.to ? row({name: now ? 'EMI ' + now.nth + ' of ' + now.of + ' this month' : (doc.to < snapMonth() ? 'Finished' : 'Not started'),
+      detail: esc((doc.day ? 'Due on the ' + ordinal(doc.day) + ', ' : '') + 'from ' + monthYear(doc.from) + ' to ' + monthYear(doc.to))})
+      : row({name: 'Every month', detail: esc((doc.day ? 'Due on the ' + ordinal(doc.day) + ', ' : '') + 'since ' + monthYear(doc.from))})) +
+    (ref ? row({name: 'EMI reference', detail: esc(ref[1].toUpperCase() + ' ' + ref[2])}) : '') +
+    (h.bought ? row({name: 'Bought ' + esc(when(h.bought.date)), detail: esc(nice(h.bought.name) + ', ' + by(h.bought)), fig: inr(h.bought.amount, true)}) : '') +
+    (doc.note ? row({name: 'Note', detail: esc(doc.note)}) : '');
+  var list = doc.to ? h.months.map(function (x) {
+    var state = x.paid ? 'Paid ' + when(x.paid.date) + ' from ' + by(x.paid)
+      : x.state === 'past' ? (doc.match ? 'No payment seen in your mail' : doc.loan ? 'Billed on the card' : 'Past')
+      : x.state === 'now' ? (x.due ? 'Due ' + when(x.due) : 'Due this month') : (x.due ? 'Upcoming, due ' + when(x.due) : 'Upcoming');
+    return row({name: 'EMI ' + x.n + ' of ' + h.months.length + ', ' + esc(monthYear(x.ym)), detail: esc(state), fig: inr(x.paid ? x.paid.amount : doc.monthly, true)});
+  }).join('') : h.payments.map(function (x) {
+    return row({name: esc(when(x.date)), detail: esc(nice(x.name) + ', ' + by(x)), fig: inr(x.amount, true)});
+  }).join('');
+  var other = doc.to && h.other.length ? '<div class="section-head" style="margin-top:18px"><h2>Other payments seen</h2></div><div class="panel">' + h.other.map(function (x) {
+    return row({name: esc(when(x.date)), detail: esc(nice(x.name) + ', ' + by(x)), fig: inr(x.amount, true)});
+  }).join('') + '</div>' : '';
+  $('emiViewBody').innerHTML = '<div class="panel">' + top + '</div>' +
+    '<div class="section-head" style="margin-top:18px"><h2>' + (doc.to ? 'Its EMIs' : 'Payments') + '</h2></div><div class="panel">' +
+    (list || '<p class="empty">No payment seen in your mail yet' + (doc.match ? '' : ': tap Edit and say what its payments are named') + '.</p>') + '</div>' + other +
+    '<p class="foot">' + esc(doc.match ? 'Payments are found in your bank mails of the last 6 months by the names ' + doc.match.split('|').map(function (w) { return w.trim(); }).join(', ') + '.'
+      : doc.loan ? 'A card EMI is billed on the card statement, so it sends no payment mail of its own.' : 'Tap Edit and add the name its payments carry, to see them here.') + '</p>';
+}
+$('emiViewEdit').onclick = function () { var doc = S.d.store.emis.filter(function (x) { return x.id === S.emiView; })[0]; if (doc) openEmi('edit', doc); };
 
 // ---------- udhar: add, tag a payment, edit; a person's history ----------
 // Who a bank payment is with: a known person whose every name word is in the payee's name, else a new one named after it.
