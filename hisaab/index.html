@@ -110,7 +110,7 @@ label.l{display:block;font-size:14px;color:var(--muted);margin:8px 0 4px}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script>
 var HM = ['जनवरी','फ़रवरी','मार्च','अप्रैल','मई','जून','जुलाई','अगस्त','सितंबर','अक्टूबर','नवंबर','दिसंबर'];
-var EM = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']; // short everywhere, PDFs too (owner 2026-12-06: "Keep it NOV")
+var EM = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 var IT = [
   {k:'doodh', n:'दूध', e:'Milk', u:'लीटर', ue:'L', s:0.5},
   {k:'paneer', n:'पनीर', e:'Paneer', u:'किलो', ue:'kg', s:0.25},
@@ -129,7 +129,10 @@ function nm(v){var n=Number(v);return v===''||v===null||v===undefined||isNaN(n)?
 function has(v){return v!==''&&v!==null&&v!==undefined;}
 function rs(n){return '₹'+Math.round(nm(n)).toLocaleString('en-IN');}
 function qty(n){return String(Math.round(nm(n)*100)/100);}
-function mlabel(m){var p=m.split('-');return L(HM,EM)[+p[1]-1]+' '+p[0];}
+function mlabel(m,s){var p=m.split('-'),i=+p[1]-1;return L(HM[i],s?EM[i].slice(0,3):EM[i])+' '+p[0];}
+// A month name that would end in "..." shows short ("Nov 2026"); one that fits stays whole (owner 2026-12-06: "Make it dynamic").
+function fitMonths(){[].forEach.call(document.querySelectorAll('[data-fit]'),function(e){var m=e.dataset.fit;e.textContent=mlabel(m);if(e.scrollWidth>e.clientWidth)e.textContent=mlabel(m,1);});}
+addEventListener('resize',fitMonths);
 function iname(it){return L(it.n,it.e);}
 function iunit(it){return L(it.u,it.ue);}
 function bname(b){var x=S.d.buildings.filter(function(y){return y[0]===b;})[0];return x?x[1]:b;}
@@ -137,7 +140,7 @@ function bills(b){return S.d.bills.filter(function(x){return x.b===b;});}
 function latest(){return S.d.months[S.d.months.length-1];}
 // The month dropdown, newest first; fn names the function that takes the picked month (taps are handled at the bottom).
 function monthBox(list,sel,fn){
-  return '<div class="dd" data-fn="'+fn+'"><button type="button" class="dd-b" aria-haspopup="listbox" aria-expanded="false"><span>'+mlabel(sel)+'</span><i></i></button>'+
+  return '<div class="dd" data-fn="'+fn+'"><button type="button" class="dd-b" aria-haspopup="listbox" aria-expanded="false"><span data-fit="'+sel+'">'+mlabel(sel)+'</span><i></i></button>'+
     '<div class="dd-m" role="listbox">'+list.slice().reverse().map(function(m){
       return '<button type="button" class="dd-o'+(m===sel?' on':'')+'" role="option" aria-selected="'+(m===sel)+'" data-m="'+m+'">'+mlabel(m)+'</button>';}).join('')+'</div></div>';
 }
@@ -149,7 +152,7 @@ function ddShow(dd,on){
   var over=m.getBoundingClientRect().right-document.documentElement.clientWidth+8; if(over>0) m.style.left=-over+'px';
   if(m.scrollIntoView) m.scrollIntoView({block:'nearest'});
 }
-function dlabel(v){var i=+v.slice(5,7)-1;return (+v.slice(8))+' '+L(HM[i],EM[i])+(v.slice(0,4)===S.d.today.slice(0,4)?'':' '+v.slice(0,4));} // the year only when it is not this one, so "5 दिसंबर" fits half a row
+function dlabel(v){var i=+v.slice(5,7)-1;return (+v.slice(8))+' '+L(HM[i],EM[i].slice(0,3))+(v.slice(0,4)===S.d.today.slice(0,4)?'':' '+v.slice(0,4));} // the year only when it is not this one, so "5 दिसंबर" fits half a row
 // The date box: the hidden input keeps the value for the save code; calDraw draws a month when it opens.
 function dateBox(id,v,min,max,fn){
   return '<div class="dd dp" data-min="'+min+'" data-max="'+max+'"'+(fn?' data-fn="'+fn+'"':'')+'><button type="button" class="dd-b" aria-haspopup="dialog" aria-expanded="false"><span>'+dlabel(v)+'</span><i></i></button>'+
@@ -294,6 +297,7 @@ function render(){
   $('month').style.display=S.tab==='pdf'?'none':'';
   $('nav').innerHTML=NAV.map(function(t){return '<button class="'+(S.tab===t[0]?'on':'')+'" onclick="go(\''+t[0]+'\')">'+L(t[1],t[2])+'</button>';}).join('');
   $('app').innerHTML=VIEWS[S.tab]();
+  fitMonths();
   queue();
 }
 // After a save in the background: redraw only the numbers, never a box someone is typing in.
@@ -680,7 +684,7 @@ function dairyPdf(m,share){
   var g=ledgerOf(m), mn=EM[+m.slice(5,7)-1]+' '+m.slice(0,4), pmn=EM[+addM(m,-1).slice(5,7)-1]+' '+addM(m,-1).slice(0,4);
   var doc=new J({unit:'mm',format:'a4'}), X=18, R=192, y=24;
   var money=function(n){return 'Rs. '+(Math.round(Math.abs(n)*100)/100).toLocaleString('en-IN');};
-  var day=function(dt){return (+dt.slice(8))+' '+EM[+dt.slice(5,7)-1]+' '+dt.slice(0,4);};
+  var day=function(dt){return (+dt.slice(8))+' '+EM[+dt.slice(5,7)-1].slice(0,3)+' '+dt.slice(0,4);};
   var text=function(t,x,al,bold,size){doc.setFont('helvetica',bold?'bold':'normal');doc.setFontSize(size||11);doc.text(String(t),x,y,al?{align:al}:undefined);};
   var rule=function(){doc.setDrawColor(170);doc.setLineWidth(0.2);doc.line(X,y-4.6,R,y-4.6);};
   text('Dairy account: '+mn,X,'',1,18);
