@@ -73,6 +73,40 @@ html.dojo-home body[data-dojo-topic] .hero { border-bottom: 0; margin-bottom: 8p
   .dojo-pager { grid-template-columns: minmax(0, 1fr); }
   .dojo-pager .next { grid-column: 1; order: -1; }
 }
+
+/* Listen: the button that starts reading a chapter aloud, the player bar, and the part being read */
+.dojo-listen {
+  position: fixed; z-index: 55; right: max(16px, env(safe-area-inset-right, 0px)); bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  min-height: 48px; padding: 0 20px; border: 0; border-radius: 999px; cursor: pointer;
+  background: var(--accent); color: var(--accent-fg, #fff); font: 700 16px/1 var(--body); box-shadow: 0 6px 20px rgba(0, 0, 0, .18);
+}
+.dojo-player {
+  position: fixed; z-index: 55; left: 0; right: 0; bottom: 0; box-sizing: border-box;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 8px;
+  padding: 10px max(12px, env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
+  background: var(--surface); color: var(--fg); border-top: 1px solid var(--line); box-shadow: 0 -6px 20px rgba(0, 0, 0, .08);
+}
+.dojo-listen[hidden], .dojo-player[hidden] { display: none; }
+.dojo-player button, .dojo-player select {
+  min-height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2, var(--surface));
+  color: var(--fg); font: 600 15px/1 var(--body); cursor: pointer;
+}
+.dojo-player select { max-width: 170px; font-weight: 400; }
+.dojo-player .main { min-width: 88px; background: var(--accent); border-color: var(--accent); color: var(--accent-fg, #fff); }
+.dojo-pct { min-width: 38px; text-align: center; color: var(--muted); font: 13px/1 var(--mono, monospace); }
+html.dojo-listening body[data-dojo-topic] main { padding-bottom: 180px; }
+.dojo-reading { background: var(--accent-soft); box-shadow: 0 0 0 6px var(--accent-soft); border-radius: 6px; transition: background .2s; }
+@media (min-width: 961px) {
+  .dojo-player { left: 50%; right: auto; transform: translateX(-50%); bottom: 16px; width: auto; max-width: 760px; border: 1px solid var(--line); border-radius: 14px; }
+}
+@media (max-width: 560px) {
+  /* two rows on a phone: Back, Play/Pause, Skip, speed; then think time, voice, stop */
+  .dojo-player { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .dojo-player button { padding: 0 6px; min-width: 0; }
+  .dojo-player .main { min-width: 0; }
+  .dojo-player select { grid-column: span 2; width: 100%; max-width: none; }
+  .dojo-pct { display: none; }
+}
 </style>
 <script>// The Dojo app layer, shared by the launcher and every topic page (vaibhav12287.github.io/dojo/); build.py inlines it.
 // Topic pages: one chapter at a time, a top bar, a Chapters sheet, Previous/Next, and the reading place kept.
@@ -453,6 +487,397 @@ function dojoMerge(a, b) {
     if ("serviceWorker" in navigator && (location.protocol === "https:" || local)) navigator.serviceWorker.register(new URL(topic ? "../sw.js" : "sw.js", location.href).href);
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
+})();
+</script>
+<script>// Listen: reads the open chapter aloud with the device's own voice (Web Speech API), for learning by ear in the
+// foreground (iOS stops speech when the screen locks or the app is left; a Wake Lock keeps the screen on meanwhile).
+// One utterance per sentence. Pause cancels and remembers the sentence: speechSynthesis.pause() is unreliable on iOS.
+// - Questions: a pause to think (8 s, 20 s, or until tapped), then the answer.
+// - Checkpoints: a stop for the break.
+// - Tables: read row by row.
+// - Code and the practice ladder: one short line each.
+// Plan and Codex critique: LISTEN-PLAN.md, critiques/LISTEN-PLAN-20261207-1547.astra.md.
+(function () {
+  "use strict";
+  var PREFS = "dojo-listen-v1", AT = "dojo-listen-at-v1", RATES = [0.85, 1, 1.15, 1.3, 1.5], THINKS = [8, 20, 0];
+
+  // ---- words a voice can say ----
+  var SUP = { "⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4", "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9" };
+  function norm(s) {
+    s = String(s || "").replace(/\s+/g, " ").trim();
+    if (!s) return "";
+    return s
+      .replace(/O\(([^()]{1,40})\)/g, function (m, x) { return "O of " + x; })
+      .replace(/([A-Za-z0-9)])²/g, "$1 squared").replace(/([A-Za-z0-9)])³/g, "$1 cubed")
+      .replace(/([0-9])([⁰¹²³⁴⁵⁶⁷⁸⁹]+)/g, function (m, b, e) { return b + " to the power " + e.replace(/./g, function (c) { return SUP[c]; }); })
+      .replace(/₹\s?([0-9][0-9,.]*)/g, "$1 rupees")
+      .replace(/([0-9])\s?ns\b/g, "$1 nanoseconds").replace(/([0-9])\s?(µs|μs)/g, "$1 microseconds").replace(/([0-9])\s?ms\b/g, "$1 milliseconds")
+      .replace(/([0-9])\s?Gbps\b/g, "$1 gigabits a second").replace(/([0-9])\s?Mbps\b/g, "$1 megabits a second")
+      .replace(/([0-9])\s?KB\b/g, "$1 kilobytes").replace(/([0-9])\s?MB\b/g, "$1 megabytes").replace(/([0-9])\s?GB\b/g, "$1 gigabytes")
+      .replace(/([0-9])\s?TB\b/g, "$1 terabytes").replace(/([0-9])\s?PB\b/g, "$1 petabytes")
+      .replace(/([0-9])\s?K\b/g, "$1 thousand").replace(/([0-9])\s?M\b/g, "$1 million").replace(/([0-9])\s?B\b/g, "$1 billion")
+      .replace(/([0-9])\s?[x×]\s?([0-9])/g, "$1 times $2").replace(/×/g, " times ").replace(/÷/g, " divided by ")
+      .replace(/(^|[\s(])[−-]\s?([0-9])/g, "$1minus $2").replace(/\s[−]\s/g, " minus ").replace(/−/g, " minus ")
+      .replace(/≤/g, " at most ").replace(/≥/g, " at least ").replace(/≈/g, " about ").replace(/≠/g, " is not ")
+      .replace(/∞/g, " infinity ").replace(/√/g, " square root of ").replace(/\s&\s/g, " and ")
+      .replace(/([0-9])\s?–\s?(?=[A-Za-z0-9(])/g, "$1 minus ")  // "(1 – hit rate)": an en dash after a number is a minus
+      .replace(/[→⇒]/g, " to ").replace(/←/g, " from ").replace(/·/g, ", ").replace(/\s?[—–]\s?/g, ", ")
+      .replace(/\be\.g\.,?/gi, "for example,").replace(/\bi\.e\.,?/gi, "that is,").replace(/\bvs\.?(?=\s)/gi, "versus")
+      .replace(/\bp(50|90|95|99|999)\b/g, "p $1")
+      .replace(/([A-Za-z])_(?=[A-Za-z])/g, "$1 ")
+      .replace(/[←-⇿☀-➿️]|[\uD83C-\uDBFF][\uDC00-\uDFFF]/g, "")
+      .replace(/\s+([,.;:!?])/g, "$1").replace(/,(\s*,)+/g, ",").replace(/\s+/g, " ").trim();
+  }
+  // Sentences, without regex lookbehind (older iOS Safari lacks it). A full stop ends one only when a space or the
+  // end follows, so 0.05 and e.g. stay whole. Long ones are split at a comma so no voice cuts them off.
+  function sentences(text) {
+    var out = [], cur = "", i, c;
+    for (i = 0; i < text.length; i++) {
+      c = text.charAt(i);
+      cur += c;
+      var end = (c === "." || c === "!" || c === "?") && (i + 1 === text.length || text.charAt(i + 1) === " ");
+      if (end && !/\b(e\.g|i\.e|etc|vs|Mr|Dr|St)\.$/i.test(cur)) { out.push(cur.trim()); cur = ""; }
+    }
+    if (cur.trim()) out.push(cur.trim());
+    var res = [];
+    out.forEach(function (s) {
+      while (s.length > 220) {
+        var cut = s.lastIndexOf(", ", 200);
+        if (cut < 60) cut = s.indexOf(" ", 200);
+        if (cut < 0) break;
+        res.push(s.slice(0, cut + 1).trim());
+        s = s.slice(cut + 1).trim();
+      }
+      if (s) res.push(s);
+    });
+    return res;
+  }
+
+  // ---- what to read, in page order: a queue of {el, text}, {el, think} and {el, halt} ----
+  var LEAF = /^(P|H[1-6]|FIGCAPTION|DT|DD)$/;
+  var INLINE = /^(A|ABBR|B|BR|CODE|EM|I|KBD|MARK|Q|S|SAMP|SMALL|SPAN|STRONG|SUB|SUP|TIME|U|VAR|LABEL)$/;
+  function isQuestion(t) { return /\?["')\]]?$/.test(t); }
+  // An element's text with a space between adjacent inline parts, so <q>a</q><span>b</span> isn't read as "ab".
+  function words(el) {
+    var out = "";
+    for (var n = el.firstChild; n; n = n.nextSibling) {
+      var t = n.nodeType === 3 ? n.nodeValue : n.nodeType === 1 ? (n.tagName.toUpperCase() === "BR" ? " " : words(n)) : "";
+      if (n.nodeType === 1 && /[A-Za-z0-9]$/.test(out) && /^[A-Za-z0-9]/.test(t) && n.previousSibling && n.previousSibling.nodeType === 1) out += ". ";
+      out += t;
+    }
+    return out;
+  }
+  function queue(sec) {
+    var q = [];
+    function say(el, text) { sentences(norm(text)).forEach(function (s) { q.push({ el: el, text: s }); }); }
+    function table(tbl) {
+      var heads = [].map.call(tbl.querySelectorAll("thead th"), function (th) { return words(th).trim(); });
+      var rows = tbl.querySelectorAll("tbody tr");
+      if (tbl.caption) say(tbl, words(tbl.caption));
+      say(tbl, "A table, read row by row.");
+      [].forEach.call(rows, function (tr) {
+        var cells = [].map.call(tr.children, function (td) { return words(td).trim(); });
+        var line = cells.map(function (c, i) { return i && heads[i] ? heads[i] + ": " + c : c; }).join(". ");
+        say(tr, line + ".");
+      });
+    }
+    function visit(c) {
+      var t = c.tagName.toUpperCase(), cl = c.classList;
+      if (c.hidden || cl.contains("dojo-pager") || cl.contains("b-watch") || cl.contains("facts") ||
+          /^(SCRIPT|STYLE|SVG|IMG|BUTTON|INPUT|SELECT|TEXTAREA|NOSCRIPT)$/.test(t)) return;
+      if (cl.contains("b-practice")) {
+        var n = c.querySelectorAll("li.prob").length;
+        if (n) say(c, "Next in the chapter is the practice ladder: " + n + " items to try when you're at a keyboard. Listening doesn't tick them.");
+        return;
+      }
+      if (t === "PRE") return say(c, "There's a code example here. The text around it explains what it does; read the code on screen when you can.");
+      if (t === "TABLE") return table(c);
+      if (t === "FIGURE") { var cap = c.querySelector("figcaption"); if (cap) say(c, "In the picture: " + words(cap)); return; }
+      if (t === "LI" && c.parentElement && c.parentElement.classList.contains("cues") && c.querySelector("q")) {
+        var cue = c.querySelector("q"), rest = words(c).replace(words(cue), "");
+        return say(c, "When you hear: " + words(cue) + ". Reach for: " + rest.replace(/^[\s.]+/, ""));
+      }
+      if (cl.contains("checkpoint")) {
+        say(c, words(c).replace(/^\s*Checkpoint\s*/, "Checkpoint. "));
+        say(c, "Tap play when you're back.");
+        q.push({ el: c, halt: true });
+        return;
+      }
+      if (t === "DETAILS") {
+        var sum = c.querySelector(":scope > summary"), head = sum ? words(sum) : "";
+        if (head) say(c, head);
+        if (isQuestion(norm(head)) || (c.parentElement && c.parentElement.classList.contains("quiz"))) {
+          q.push({ el: c, think: true });
+          say(c, "Answer.");
+        }
+        for (var d = c.firstElementChild; d; d = d.nextElementSibling) if (d !== sum) visit(d);
+        return;
+      }
+      if (LEAF.test(t)) return say(c, words(c));
+      mixed(c);
+    }
+    // A container's own text (an <li> with a nested list, say) is read between its block children.
+    function mixed(el) {
+      var buf = "";
+      function flush() { if (buf.trim()) say(el, buf); buf = ""; }
+      for (var n = el.firstChild; n; n = n.nextSibling) {
+        if (n.nodeType === 3) buf += n.nodeValue;
+        else if (n.nodeType === 1) {
+          if (INLINE.test(n.tagName.toUpperCase())) buf += (/[A-Za-z0-9]$/.test(buf) ? " " : "") + (n.tagName.toUpperCase() === "BR" ? " " : words(n));
+          else { flush(); visit(n); }
+        }
+      }
+      flush();
+    }
+    visit(sec);
+    return q;
+  }
+
+  window.dojoListen = { norm: norm, sentences: sentences, queue: queue };  // the player below and test.js use these
+  var synth = window.speechSynthesis;
+  if (!synth || !window.SpeechSynthesisUtterance) return;  // no voice on this device: no Listen button
+
+  // ---- the player ----
+  var prefs = { rate: 1, voice: "", think: 8 };
+  try {
+    var saved = JSON.parse(localStorage.getItem(PREFS) || "null");
+    if (saved) prefs = { rate: +saved.rate || 1, voice: String(saved.voice || ""), think: THINKS.indexOf(saved.think) >= 0 ? saved.think : 8 };
+  } catch (e) {}
+  function keep() { try { localStorage.setItem(PREFS, JSON.stringify(prefs)); } catch (e) {} }
+  var Q = [], k = 0, playing = false, token = 0, timer = 0, watch = 0, utter = null, lock = null, sec = null, mark = null;
+  var remoteFailed = false, userScroll = 0, fab, bar, btn, rateBtn, thinkBtn, pick, info;
+
+  // ---- voices: the owner's pick, else Indian English first; voices that need the network are dropped once they fail ----
+  function voices() {
+    return synth.getVoices().filter(function (v) { return /^en(-|_|$)/i.test(v.lang) && (v.localService || !(remoteFailed || navigator.onLine === false)); })
+      .sort(function (a, b) {
+        function score(v) {
+          return (/en[-_]IN/i.test(v.lang) ? 4 : /en[-_]GB/i.test(v.lang) ? 2 : /en[-_]US/i.test(v.lang) ? 1 : 0) +
+            (/premium|enhanced|natural|neural|online/i.test(v.name) ? 3 : 0) + (v.localService ? 0.5 : 0);
+        }
+        return score(b) - score(a);
+      });
+  }
+  function voice() { var all = voices(); return all.filter(function (v) { return v.name === prefs.voice; })[0] || all[0] || null; }
+  function fillVoices() {
+    if (!pick) return;
+    var all = voices(), cur = voice();
+    pick.textContent = "";
+    all.forEach(function (v) {
+      var o = document.createElement("option");
+      o.value = v.name;
+      o.textContent = v.name.replace(/^Microsoft |^Google /, "").replace(/ - .*$/, "") + " (" + v.lang.replace("_", "-") + ")";
+      if (cur && v.name === cur.name) o.selected = true;
+      pick.appendChild(o);
+    });
+    pick.hidden = all.length < 2;
+  }
+
+  // ---- where listening stopped, per course: {id, k, n}; n checks the chapter's text hasn't changed since ----
+  function topicId() { return document.body.getAttribute("data-dojo-topic") || ""; }
+  function saveAt() {
+    if (!sec || !Q.length || Q[0].final) return;
+    try {
+      var all = JSON.parse(localStorage.getItem(AT) || "{}") || {};
+      all[topicId()] = { id: sec.id, k: k, n: Q.length };
+      localStorage.setItem(AT, JSON.stringify(all));
+    } catch (e) {}
+  }
+  function savedAt() { try { return (JSON.parse(localStorage.getItem(AT) || "{}") || {})[topicId()] || null; } catch (e) { return null; } }
+
+  function highlight(el) {
+    if (mark === el) return;
+    if (mark) mark.classList.remove("dojo-reading");
+    mark = el;
+    if (!el) return;
+    var d = el.closest && el.closest("details");
+    if (d && !d.open) d.open = true;  // show what is being read
+    el.classList.add("dojo-reading");
+    if (Date.now() - userScroll < 15000) return;  // the reader scrolled away on purpose: don't pull the page back yet
+    var r = el.getBoundingClientRect(), h = window.innerHeight, barH = bar && !bar.hidden ? bar.offsetHeight : 0;
+    if (r.top < 70 || r.bottom > h - barH - 20) el.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+  function show() {
+    var on = !!Q.length;
+    bar.hidden = !on;
+    fab.hidden = on || !document.documentElement.classList.contains("dojo-chapter");
+    document.documentElement.classList.toggle("dojo-listening", on);
+    btn.textContent = playing ? "Pause" : "Play";
+    btn.setAttribute("aria-label", playing ? "Pause" : "Play");
+    rateBtn.textContent = prefs.rate + "×";
+    thinkBtn.textContent = prefs.think ? "Think " + prefs.think + "s" : "Think: tap";
+    info.textContent = Q.length > 1 ? Math.min(100, Math.round(100 * k / Q.length)) + "%" : "";
+  }
+  function wake(on) {
+    if (on && navigator.wakeLock && !lock) {
+      navigator.wakeLock.request("screen").then(function (l) { lock = l; lock.addEventListener("release", function () { lock = null; }); }, function () {});
+    }
+    if (!on && lock) { lock.release().catch(function () {}); lock = null; }
+  }
+  function utterance(text, my, onEnd) {
+    var u = new SpeechSynthesisUtterance(text), v = voice();
+    if (v) { u.voice = v; u.lang = v.lang; } else u.lang = "en-IN";
+    u.rate = prefs.rate;
+    if (window.__dojoMute) u.volume = 0;  // tests run silently
+    u.onend = function () { if (my === token) onEnd(); };
+    return u;
+  }
+  function speak(retry) {
+    clearTimeout(timer);
+    clearInterval(watch);
+    var my = ++token, it = Q[k], started = false, quiet = 0;
+    if (!it) { finish(); return; }
+    highlight(it.el);
+    show();
+    saveAt();
+    if (it.halt) { k++; pause(); return; }  // a checkpoint: stop for the break
+    if (it.think) {
+      if (!prefs.think) { k++; pause(); info.textContent = "Your turn"; return; }  // think until tapped
+      timer = setTimeout(function () { if (my === token && playing) { k++; speak(); } }, prefs.think * 1000);
+      return;
+    }
+    var u = utterance(it.text, my, function () { if (playing) { k++; speak(); } });
+    u.onstart = function () { if (my === token) started = true; };
+    u.onerror = function (e) {
+      if (my !== token || !playing || e.error === "interrupted" || e.error === "canceled") return;
+      var v = voice();
+      if (/network|synthesis|voice-unavailable/.test(e.error || "") && v && !v.localService && !remoteFailed) {
+        remoteFailed = true;  // an online voice failed (offline, say): carry on with one stored on the device
+        fillVoices();
+        speak(true);
+        return;
+      }
+      k++; speak();
+    };
+    utter = u;  // keep a reference: some engines drop onend for collected utterances
+    synth.speak(u);
+    // Safety net (iOS can drop a sentence spoken right after cancel(), and some engines skip onend): after 2 s of
+    // silence, a sentence that never started is tried once more, and one that did start counts as finished.
+    watch = setInterval(function () {
+      if (my !== token || !playing) { clearInterval(watch); return; }
+      if (synth.speaking || synth.pending) { quiet = 0; return; }
+      if (++quiet < 2) return;
+      clearInterval(watch);
+      if (!started && !retry) speak(true); else { k++; speak(); }
+    }, 1000);
+  }
+  function play() { if (!Q.length) return; playing = true; speak(); wake(true); show(); }  // speak first: iOS wants it inside the tap
+  function pause() { playing = false; token++; clearTimeout(timer); clearInterval(watch); synth.cancel(); wake(false); show(); }
+  function stop() { pause(); Q = []; k = 0; highlight(null); show(); }
+  function finish() {
+    var next = document.querySelector(".dojo-pager a.next b"), my = ++token;
+    try { var all = JSON.parse(localStorage.getItem(AT) || "{}") || {}; delete all[topicId()]; localStorage.setItem(AT, JSON.stringify(all)); } catch (e) {}
+    Q = [{ el: null, final: true, text: next ? "End of chapter. Next is " + norm(next.textContent) + "." : "End of chapter." }];
+    k = 0;
+    highlight(null);
+    utter = utterance(Q[0].text, my, stop);
+    utter.onerror = function () { if (my === token) stop(); };
+    synth.speak(utter);
+    show();
+  }
+  // Start where listening stopped if that place is on screen; otherwise at the first block at the top of the screen.
+  function start() {
+    sec = document.querySelector("main > section.dojo-on");
+    if (!sec) return;
+    if (synth.speaking || synth.pending) synth.cancel();  // a needless cancel() can make iOS drop the first sentence
+    Q = queue(sec);
+    k = 0;
+    var top = (document.querySelector(".dojo-bar") || { offsetHeight: 0 }).offsetHeight + 8, h = window.innerHeight, i, r;
+    var at = savedAt(), from = -1;
+    if (at && at.id === sec.id && at.n === Q.length && Q[at.k] && Q[at.k].el) {
+      r = Q[at.k].el.getBoundingClientRect();
+      if ((r.width || r.height) && r.bottom > top && r.top < h) from = at.k;
+    }
+    if (from < 0) {
+      for (i = 0; i < Q.length; i++) {
+        r = Q[i].el && Q[i].el.getBoundingClientRect();
+        if (r && (r.width || r.height) && r.bottom > top) { from = i; break; }
+      }
+      while (from > 0 && Q[from - 1].el === Q[from].el) from--;  // from the start of that block
+    }
+    k = Math.max(0, from);
+    play();
+  }
+  // Back and Skip move a whole block (a paragraph, a list item, a table row, a question), not a sentence.
+  function jump(dir) {
+    if (!Q.length || Q[0].final) return;
+    var el = Q[k] && Q[k].el, i = k;
+    if (dir > 0) { while (i < Q.length && Q[i].el === el) i++; }
+    else {
+      while (i > 0 && Q[i - 1].el === el) i--;
+      if (i > 0 && k - i < 2) { i--; var prev = Q[i].el; while (i > 0 && Q[i - 1].el === prev) i--; }
+    }
+    k = Math.max(0, Math.min(i, Q.length));
+    token++; clearTimeout(timer); clearInterval(watch); synth.cancel();
+    if (playing) speak(); else { highlight(Q[k] && Q[k].el); saveAt(); show(); }
+  }
+
+  function build() {
+    if (!document.body.hasAttribute("data-dojo-topic")) return;  // course pages only (this runs in <head>, before <body>)
+    fab = document.createElement("button");
+    fab.type = "button";
+    fab.className = "dojo-listen";
+    fab.innerHTML = '<span aria-hidden="true">▶︎</span> Listen';
+    fab.setAttribute("aria-label", "Listen to this chapter");
+    bar = document.createElement("div");
+    bar.className = "dojo-player";
+    bar.setAttribute("role", "group");
+    bar.setAttribute("aria-label", "Listening");
+    bar.innerHTML = '<button type="button" data-a="prev" aria-label="Back one part">‹ Back</button>' +
+      '<button type="button" data-a="toggle" class="main">Pause</button>' +
+      '<button type="button" data-a="next" aria-label="Skip one part">Skip ›</button>' +
+      '<button type="button" data-a="rate" aria-label="Speed">1×</button>' +
+      '<button type="button" data-a="think" aria-label="Time to think before an answer">Think 8s</button>' +
+      '<select aria-label="Voice"></select><span class="dojo-pct" aria-live="off"></span>' +
+      '<button type="button" data-a="stop" aria-label="Stop listening">✕</button>';
+    document.body.appendChild(fab);
+    document.body.appendChild(bar);
+    btn = bar.querySelector('[data-a="toggle"]');
+    rateBtn = bar.querySelector('[data-a="rate"]');
+    thinkBtn = bar.querySelector('[data-a="think"]');
+    pick = bar.querySelector("select");
+    info = bar.querySelector(".dojo-pct");
+    fab.addEventListener("click", start);
+    bar.addEventListener("click", function (e) {
+      var a = e.target.closest && e.target.closest("[data-a]");
+      if (!a) return;
+      var act = a.getAttribute("data-a");
+      if (act === "toggle") { if (playing) pause(); else play(); }
+      else if (act === "prev") jump(-1);
+      else if (act === "next") jump(1);
+      else if (act === "stop") stop();
+      else if (act === "rate") {
+        prefs.rate = RATES[(RATES.indexOf(prefs.rate) + 1) % RATES.length] || 1;
+        keep();
+        if (playing) { token++; synth.cancel(); speak(); } else show();
+      } else if (act === "think") {
+        prefs.think = THINKS[(THINKS.indexOf(prefs.think) + 1) % THINKS.length];
+        keep();
+        show();
+      }
+    });
+    pick.addEventListener("change", function () {
+      prefs.voice = pick.value;
+      keep();
+      if (playing) { token++; synth.cancel(); speak(); }
+    });
+    fillVoices();
+    if (synth.addEventListener) synth.addEventListener("voiceschanged", fillVoices); else synth.onvoiceschanged = fillVoices;
+    addEventListener("online", function () { remoteFailed = false; fillVoices(); });
+    ["wheel", "touchmove"].forEach(function (ev) { addEventListener(ev, function () { if (playing) userScroll = Date.now(); }, { passive: true }); });
+    // A new chapter stops the reading. Leaving the app on a phone pauses it (iOS stops speech in the background) and
+    // cancels the speech and timers for real; coming back needs a tap.
+    addEventListener("hashchange", function () { stop(); });
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden && playing && navigator.maxTouchPoints > 0) pause();
+      if (!document.hidden && playing) wake(true);
+    });
+    addEventListener("pagehide", function () { synth.cancel(); });
+    if (synth.speaking || synth.pending) synth.cancel();  // nothing left over from an earlier page
+    show();
+    new MutationObserver(show).observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", build); else build();
 })();
 </script>
 </head>
