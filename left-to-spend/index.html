@@ -272,6 +272,10 @@ input::-webkit-inner-spin-button,input::-webkit-outer-spin-button{-webkit-appear
       <div class="panel" id="c-ahead"></div>
     </div>
     <div class="section">
+      <div class="section-head"><h2>By category</h2></div>
+      <div class="panel" id="c-cats"></div>
+    </div>
+    <div class="section">
       <div class="section-head"><h2>Biggest shops</h2></div>
       <div class="panel" id="c-shops"></div>
     </div>
@@ -553,8 +557,26 @@ function calcFlow(spends, credits) {
 }
 // Counted spends added up by shop, biggest first. A name that only adds words to a shorter one (Blinkit Commerce Private
 // after Blinkit) is the same shop, and a UPI payee whose handle the bank starred out joins the shop whose name ends like it.
+// A shop's name in lower case and plain words, without a gateway's "XYZ*" prefix. sms-watch.py's shop_key() matches it.
+function shopKey(s) { return String(s).toLowerCase().replace(/^[a-z]{1,8}\s*\*\s*/, '').replace(/[^a-z0-9@]+/g, ' ').trim(); }
+// Counted spending by category. Jarvis sorts each new shop (sms-watch.py asks a model, hourly) into the server's
+// cats map; a shop it has not sorted yet waits under UNSORTED, shown last.
+var UNSORTED = 'Not sorted yet';
+function calcCats(spends, cats) {
+  var m = new Map();
+  spends.filter(function (r) { return r.counted; }).forEach(function (r) {
+    var k = shopKey(r.name), c = (cats || {})[k] || UNSORTED;
+    if (!m.has(c)) m.set(c, {name: c, amount: 0, shops: new Map()});
+    var x = m.get(c), s = x.shops.get(k) || {name: r.name.replace(/^[a-z]{1,8}\s*\*\s*/i, ''), amount: 0};
+    x.amount += r.amount; s.amount += r.amount; x.shops.set(k, s);
+  });
+  return Array.from(m.values()).map(function (x) {
+    return {name: x.name, amount: Math.round(x.amount * 100) / 100,
+      shops: Array.from(x.shops.values()).sort(function (a, b) { return b.amount - a.amount; }).map(function (s) { return s.name; })};
+  }).sort(function (a, b) { return (a.name === UNSORTED) - (b.name === UNSORTED) || b.amount - a.amount; });
+}
 function calcShops(spends) {
-  var key = function (s) { return String(s).toLowerCase().replace(/^[a-z]{1,8}\s*\*\s*/, '').replace(/[^a-z0-9@]+/g, ' ').trim(); };
+  var key = shopKey;
   var upi = function (name) { return /^UPI (\S+)@\S+$/.exec(name); };
   var groups = new Map();
   var add = function (k, r) {
@@ -947,6 +969,11 @@ function drawInsights() {
   }), {label: 'EMIs and fixed costs for the next 12 months', columns: ['Month', 'EMIs', 'Fixed', 'Total'], height: 170,
     legend: [['EMIs', 'var(--emi)'], ['Fixed costs', 'var(--fixed)']], note: 'From the EMIs saved here and Jarvis\'s letters. New EMIs will add to the later months.'});
 
+  var cats = calcCats(v.spends, S.d.store.cats);
+  $('c-cats').innerHTML = cats.length ? ranks(cats.map(function (c) {
+    return {name: c.name, amount: c.amount, sub: Math.round(100 * c.amount / Math.max(1, v.m.spent)) + '%: ' +
+      c.shops.slice(0, 3).map(function (n) { return nice(n); }).join(', ') + (c.shops.length > 3 ? ' and ' + (c.shops.length - 3) + ' more' : '')};
+  }), 'var(--spent)') : '<p class="empty">No spending yet this month.</p>';
   var shops = v.shops.slice(0, 8).map(function (g) { return {name: nice(g.shop), amount: g.amount, sub: g.count + ' spend' + (g.count > 1 ? 's' : '')}; });
   var rest = v.shops.slice(8).reduce(function (s, g) { return s + g.amount; }, 0);
   if (rest) shops.push({name: 'Everything else', amount: rest, sub: (v.shops.length - 8) + ' more shops'});
