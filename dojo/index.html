@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Dojo</title>
+<meta name="description" content="Study DSA and system design in 25-minute blocks.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Dojo">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#f4f4f1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111317" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Bricolage+Grotesque:opsz,wght@12..96,600..800&family=JetBrains+Mono:wght@400;600&display=swap">
+<script>// The Dojo app layer, shared by the launcher and every topic page (vaibhav12287.github.io/dojo/); build.py inlines it.
+// Topic pages: one chapter at a time, a top bar, a Chapters sheet, Previous/Next, and the reading place kept.
+// Everywhere: every tick is saved on the device at once and synced through the Apps Script server when the private
+// link's key is known. Plan and Codex critiques: PLAN.md, BUILD-NOTE.md, critiques/PLAN-* and BUILD-NOTE-*.
+(function () {
+  "use strict";
+  // Shared by dojo.js and the sync server (build.py pastes it into both). A topic's progress is
+// {items: {slug: [v, t]}, last: {id, t} | null}: v is 1 for done and 0 for undone, t a hybrid logical clock in ms.
+// The later change wins; on a tie, done wins, so a merge gives the same answer in any order.
+function dojoMerge(a, b) {
+  // No prototype, so a slug such as "constructor" is just a key.
+  var items = Object.create(null), k, x, y, ai = (a && a.items) || {}, bi = (b && b.items) || {};
+  for (k in ai) if (Object.prototype.hasOwnProperty.call(ai, k)) items[k] = ai[k];
+  for (k in bi) {
+    if (!Object.prototype.hasOwnProperty.call(bi, k)) continue;
+    x = bi[k]; y = items[k];
+    if (!y || x[1] > y[1] || (x[1] === y[1] && x[0] > y[0])) items[k] = x;
+  }
+  var la = a && a.last, lb = b && b.last;
+  return { items: items, last: la && (!lb || la.t >= lb.t) ? la : (lb || null) };
+}
+
+  var EXEC = "https://script.google.com/macros/s/AKfycbwWt5qRn9eXkr2_WaBVPuli5Rxs7Onhx4PhghQ36ZJ1H24y63KaByJ6XqSSbp1A2P9FzQ/exec", STATE = "dojo-sync-v1", PLACE = "dojo-place-v1", KEYK = "dojo-k", DAY = 86400000;
+  var page = null, topic = "", ids = [], inflight = null, again = false, timer = 0, fails = 0, lastSync = 0, badKey = false;
+  var watchers = [], st = { code: "local" }, stuck = false;
+  function has(o, k) { return !!o && Object.prototype.hasOwnProperty.call(o, k); }
+
+  // A Home Screen app has storage of its own. A browser tab shares this site's storage with the owner's other apps, so
+  // there the key is kept for the tab only (sessionStorage), the way Left to Spend keeps it in the link alone.
+  var STANDALONE = navigator.standalone === true || !!(window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+  var linkKey = (/(?:^#|&)k=([A-Za-z0-9_-]{16,})/.exec(location.hash) || [])[1] || null;  // read once; a pasted link wins later
+
+  function now() { return Date.now(); }
+  function read(k, empty) { try { var v = JSON.parse(localStorage.getItem(k) || "null"); if (v && typeof v === "object") return v; } catch (e) {} return empty; }
+  function write(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
+  // Synced state: {topics: {id: {items: {slug: [v, t]}, last: {id, t}}}, hlc, rev, acked}. rev counts this device's
+  // changes and acked is the rev the server has confirmed, so unsent changes survive a closed app.
+  function load() { var s = read(STATE, null) || {}; if (!s.topics || typeof s.topics !== "object") s.topics = {}; return s; }
+  function get(s, id) { return has(s.topics, id) ? s.topics[id] : null; }
+  function slot(s, id) {
+    var t = get(s, id);
+    if (!t || typeof t !== "object") t = s.topics[id] = { items: {}, last: null };
+    if (!t.items || typeof t.items !== "object") t.items = {};
+    return t;
+  }
+  // Every change to the shared state is one read-modify-write, done one tab at a time where the browser has Web Locks.
+  // A failed save is reported, and from then on this page stops redrawing ticks from storage, so it can't undo one.
+  function mutate(f) {
+    function run() {
+      var s = load(), out = f(s);
+      if (!write(STATE, s)) { stuck = true; status("nosave"); return null; }
+      return out === undefined ? true : out;
+    }
+    if (navigator.locks && navigator.locks.request) return navigator.locks.request(STATE, run);
+    return new Promise(function (resolve) { resolve(run()); });
+  }
+  function done(t) { var m = {}, it = (t && t.items) || {}; for (var x in it) if (has(it, x) && it[x][0] === 1) m[x] = 1; return m; }
+  function same(a, b) { var k; for (k in a) if (has(a, k) && !has(b, k)) return false; for (k in b) if (has(b, k) && !has(a, k)) return false; return true; }
+  // A change's time is never earlier than any time this device has seen, so an action taken after seeing another
+  // device's change wins even when that device's clock runs fast (a hybrid logical clock).
+  function stamp(s) { var t = Math.max(now(), (s.hlc || 0) + 1); s.hlc = t; return t; }
+  function seen(s, tp) {
+    var it = (tp && tp.items) || {}, x;
+    for (x in it) if (has(it, x) && it[x][1] > (s.hlc || 0)) s.hlc = it[x][1];
+    if (tp && tp.last && tp.last.t > (s.hlc || 0)) s.hlc = tp.last.t;
+  }
+  // The server drops stamps more than a day past its own clock. Stamps that far ahead came from this device's wrong
+  // clock: re-date them to the server's time so they are sent again and accepted, and pull the clock back.
+  function redate(s, at) {
+    if (typeof at !== "number" || !isFinite(at)) return false;
+    var limit = at + DAY, moved = false, id, x, t, top = at;
+    for (id in s.topics) {
+      if (!has(s.topics, id)) continue;
+      t = slot(s, id);
+      for (x in t.items) if (has(t.items, x)) { if (t.items[x][1] > limit) { t.items[x][1] = at; moved = true; } top = Math.max(top, t.items[x][1]); }
+      if (t.last && t.last.t > limit) { t.last.t = at; moved = true; }
+    }
+    if ((s.hlc || 0) > limit) { s.hlc = top; moved = true; }
+    if (moved) s.rev = (s.rev || 0) + 1;
+    return moved;
+  }
+  function dirty(s) { return (s.rev || 0) > (s.acked || 0); }
+
+  // ---- the key ----
+  function keyBox() { try { return STANDALONE ? window.localStorage : window.sessionStorage; } catch (e) { return null; } }
+  function key() {
+    var box = keyBox(), saved = null;
+    try { saved = box ? box.getItem(KEYK) : null; } catch (e) {}
+    if (linkKey && !(STANDALONE && saved)) {  // a link opened in a browser wins; an installed app keeps the key it has
+      if (saved !== linkKey) try { box.setItem(KEYK, linkKey); } catch (e) {}
+      return linkKey;
+    }
+    return saved || linkKey;
+  }
+  function setKey(text) {
+    var m = /k=([A-Za-z0-9_-]{16,})/.exec(text || ""), box = keyBox();
+    if (!m || !box) return false;
+    try { box.setItem(KEYK, m[1]); } catch (e) { return false; }
+    linkKey = null;  // the link this page opened with no longer counts
+    if (/(?:^#|&)k=/.test(location.hash) && history.replaceState) history.replaceState(null, "", location.pathname + location.search + "#k=" + m[1]);
+    badKey = false;
+    sync();
+    return true;
+  }
+
+  // ---- status, shown by whichever page is open ----
+  function status(code) { st = { code: code }; watchers.forEach(function (f) { f(st); }); }
+  function says(x) {
+    var c = (x || st).code;
+    if (c === "syncing") return "Syncing…";
+    if (c === "ok") return "Synced at " + clock(lastSync) + ".";
+    if (c === "offline") return "Can't reach the sync server. Saved on this device; it retries by itself.";
+    if (c === "badkey") return "This link's key doesn't open your progress. Paste your private link in Sync settings.";
+    if (c === "full") return "The sync store is full. Saved on this device.";
+    if (c === "clock") return "This device's clock looks wrong: its ticks were re-dated and sent again. Check the date and time settings.";
+    if (c === "nosave") return "This device can't save right now (storage full or blocked), so new ticks may not be kept.";
+    return "Saved on this device. Open your private link to sync your phone and computer.";
+  }
+  function clock(t) { var d = new Date(t); return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2); }
+
+  // ---- sync: send every topic this device knows, take back the merged state (the server merges with the same rule) ----
+  function canSync() { return !!(EXEC && EXEC.indexOf("/*") !== 0 && key() && !badKey); }
+  function payload(s) {
+    var send = {};
+    Object.keys(s.topics).concat(ids).forEach(function (id) {
+      if (/^[a-z0-9-]{1,32}$/.test(id)) send[id] = get(s, id) || { items: {}, last: null };
+    });
+    return JSON.stringify({ k: key(), op: "sync", topics: send });
+  }
+  function schedule(ms) { clearTimeout(timer); timer = setTimeout(sync, ms); }
+  function sync() {
+    clearTimeout(timer);
+    if (!canSync()) { status(badKey ? "badkey" : (stuck ? "nosave" : "local")); return Promise.resolve(false); }
+    if (inflight) { again = true; return inflight; }
+    var s0 = load(), rev = s0.rev || 0;
+    status("syncing");
+    inflight = fetch(EXEC, { method: "POST", credentials: "omit", body: payload(s0) })
+      .then(function (r) { return r.json(); })
+      .then(function (r) {
+        if (!r || !r.ok) { var e = new Error((r && r.error) || "reply"); e.code = r && r.error; throw e; }
+        var fixed = false;
+        return mutate(function (s) {
+          Object.keys(r.topics || {}).forEach(function (id) {
+            if (!/^[a-z0-9-]{1,32}$/.test(id)) return;
+            s.topics[id] = dojoMerge(get(s, id), r.topics[id]);
+            seen(s, s.topics[id]);
+          });
+          if ((s.acked || 0) < rev) s.acked = rev;  // only what this request carried
+          fixed = redate(s, r.at);
+        }).then(function (saved) {
+          fails = 0;
+          lastSync = now();
+          if (!saved) return true;
+          refresh();
+          status(fixed ? "clock" : (r.full && r.full.length ? "full" : "ok"));
+          if (dirty(load())) schedule(1500);  // changed while this call was out, or re-dated
+          return true;
+        });
+      })
+      .catch(function (e) {
+        if (e && e.code === "key") { badKey = true; status("badkey"); return false; }
+        fails++;
+        status("offline");
+        schedule(Math.min(300000, 15000 * Math.pow(2, fails - 1)));  // retries even with nothing unsent: the first download matters too
+        return false;
+      })
+      .then(function (ok) {
+        inflight = null;
+        if (again) { again = false; sync(); }
+        return ok;
+      });
+    return inflight;
+  }
+  // Leaving right after a tick: hand the change to the server before the page sleeps. Not relied on: the change stays
+  // unsent (rev > acked) until a normal sync confirms it.
+  function beacon() {
+    var s = load();
+    if (!dirty(s) || !canSync() || !navigator.sendBeacon) return;
+    try { navigator.sendBeacon(EXEC, new Blob([payload(s)], { type: "text/plain" })); } catch (e) {}
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) { keepPlace(); beacon(); }
+    else if (dirty(load()) || now() - lastSync > 30000) sync();
+  });
+  addEventListener("pageshow", function (e) { if (e.persisted) sync(); });
+  addEventListener("online", function () { sync(); });
+  addEventListener("storage", function (e) { if (e.key === STATE) refresh(); });  // another tab of this site changed ticks
+
+  // ---- a topic page: app.js attaches, and reports each tick with changed(slug, v) ----
+  function refresh() {
+    if (page && !stuck) { var want = done(get(load(), topic)); if (!same(want, page.get())) page.set(want); }
+    if (window.dojoLauncher) window.dojoLauncher();
+  }
+  function whoami() {
+    if (topic || !document.body) return;
+    topic = document.body.getAttribute("data-dojo-topic") || "";
+    if (topic) ids = [topic];
+  }
+  function attach(api) {
+    whoami();
+    page = api;
+    var cur = api.get();
+    mutate(function (s) {
+      var t = slot(s, topic), x, n = 0;
+      for (x in cur) if (has(cur, x) && cur[x] && !has(t.items, x)) { t.items[x] = [1, 0]; n++; }  // ticks from before the app: any later change elsewhere wins
+      if (n) s.rev = (s.rev || 0) + 1;
+    }).then(function () { refresh(); sync(); });
+  }
+  function changed(slug, v) {
+    whoami();
+    if (!topic || !slug) return;
+    mutate(function (s) {
+      slot(s, topic).items[slug] = [v ? 1 : 0, stamp(s)];
+      s.rev = (s.rev || 0) + 1;
+    }).then(function () { schedule(1500); });
+  }
+  // Ticks copied from the claude.ai version (app.js's "Copy my ticks"): {dojo: <progress key>, solved: [slugs]}.
+  // Import only adds ticks; it never unticks. Resolves to {topic, added}, or null for text that isn't a copy.
+  function importTicks(text, topics) {
+    var j = null;
+    try { j = JSON.parse(String(text || "").trim()); } catch (e) { return Promise.resolve(null); }
+    if (!j || typeof j.dojo !== "string" || !Array.isArray(j.solved)) return Promise.resolve(null);
+    var t = (topics || []).filter(function (x) { return x.key === j.dojo; })[0];
+    if (!t) return Promise.resolve(null);
+    var known = Object.create(null), n = 0;
+    t.slugs.forEach(function (x) { known[x] = 1; });
+    return mutate(function (s) {
+      var tp = slot(s, t.id);
+      j.solved.forEach(function (x) {
+        if (typeof x !== "string" || !known[x] || (has(tp.items, x) && tp.items[x][0] === 1)) return;
+        tp.items[x] = [1, stamp(s)];
+        n++;
+      });
+      if (n) s.rev = (s.rev || 0) + 1;
+    }).then(function (saved) {
+      if (!saved) return null;
+      if (n) { refresh(); sync(); }
+      return { topic: t, added: n };
+    });
+  }
+
+  window.dojoApp = {
+    attach: attach, changed: changed, sync: sync, setKey: setKey, key: key, load: load, done: done, says: says,
+    importTicks: importTicks, place: function (id) { var p = read(PLACE, {}); return has(p, id) ? p[id] : null; },
+    out: function () { return inflight; },  // the sync in flight, if any (tests wait on it)
+    watch: function (f) { watchers.push(f); f(st); },
+    topics: function (list) { ids = list; }
+  };
+
+  // ---- one chapter at a time ----
+  var NAME = "", bar = null, titleEl = null, ready = false;
+  function q(sel, root) { return (root || document).querySelector(sel); }
+  function all(sel, root) { return [].slice.call((root || document).querySelectorAll(sel)); }
+  function order() {
+    return all(".rail nav a[href^='#']").map(function (a) { return a.getAttribute("href").slice(1); })
+      .filter(function (id, i, a) { return a.indexOf(id) === i && document.getElementById(id) && document.getElementById(id).matches("main > section"); });
+  }
+  function label(id) {
+    var a = q(".rail nav a[href='#" + id + "']");
+    if (!a) return id;
+    var no = q(".no", a), n = no ? no.textContent.trim() : "", name = all("span", a).filter(function (s) { return !s.className; })[0];
+    return (/\w/.test(n) ? n + " · " : "") + (name ? name.textContent : a.textContent).trim();  // pages carry "·", not a number
+  }
+  function heading(sec) { var h = q("h2", sec); return h ? h.textContent.trim() : label(sec.id); }
+
+  function pager(sec) {
+    all(".dojo-pager").forEach(function (n) { n.remove(); });
+    var list = order(), i = list.indexOf(sec.id);
+    if (i < 0) return;
+    var nav = document.createElement("nav");
+    nav.className = "dojo-pager";
+    nav.setAttribute("aria-label", "Chapter pages");
+    [[i - 1, "Previous"], [i + 1, "Next"]].forEach(function (p) {
+      if (p[0] < 0 || p[0] >= list.length) return;
+      var a = document.createElement("a"), s = document.createElement("span"), b = document.createElement("b");
+      a.href = "#" + list[p[0]];
+      a.className = p[1] === "Next" ? "next" : "prev";
+      s.textContent = p[1];
+      b.textContent = label(list[p[0]]);
+      a.appendChild(s);
+      a.appendChild(b);
+      nav.appendChild(a);
+    });
+    sec.appendChild(nav);
+  }
+
+  function sheet(open) {
+    document.documentElement.classList.toggle("dojo-sheet", open);
+    var b = q(".dojo-ch");
+    if (b) { b.setAttribute("aria-expanded", open ? "true" : "false"); b.textContent = open ? "Close" : "Chapters"; }
+    if (open) { var here = q(".rail nav a.here"); if (here) here.scrollIntoView({ block: "center" }); }
+  }
+
+  // #<section> shows that section; #<element inside one> shows it and scrolls there; anything else (#top, nothing,
+  // the private link's #k=) is the topic home: the hero and the chapter list.
+  function route(first) {
+    var id = "";
+    try { id = decodeURIComponent(location.hash.slice(1)); } catch (e) {}
+    var el = id && !/^k=/.test(id) ? document.getElementById(id) : null;
+    var sec = el && el.closest("main > section[id]");
+    var root = document.documentElement;
+    all("main > section[id], main > .hero").forEach(function (x) { x.classList.remove("dojo-on"); });
+    sheet(false);
+    if (!sec) {
+      var hero = q("main > .hero");
+      if (hero) hero.classList.add("dojo-on");
+      root.classList.add("dojo-home");
+      root.classList.remove("dojo-chapter");
+      titleEl.textContent = NAME;
+      all(".dojo-pager").forEach(function (n) { n.remove(); });
+      if (!first) window.scrollTo(0, 0);
+      return;
+    }
+    sec.classList.add("dojo-on");
+    root.classList.add("dojo-chapter");
+    root.classList.remove("dojo-home");
+    titleEl.textContent = heading(sec);
+    all(".rail nav a[href^='#']").forEach(function (a) { a.classList.toggle("here", a.getAttribute("href") === "#" + sec.id); });
+    pager(sec);
+    var here = window.dojoApp.place(topic);
+    if (el !== sec) el.scrollIntoView();
+    else if (first && here && here.id === sec.id) window.scrollTo(0, here.y || 0);
+    else window.scrollTo(0, 0);
+    var was = get(load(), topic);
+    if (!was || !was.last || was.last.id !== sec.id) {
+      mutate(function (s) { slot(s, topic).last = { id: sec.id, t: stamp(s) }; s.rev = (s.rev || 0) + 1; }).then(function () { schedule(1500); });
+    }
+  }
+
+  // The scroll position stays on this device (line wrapping differs between phone and computer); only the chapter syncs.
+  function keepPlace() {
+    if (!topic || !ready) return;
+    var sec = q("main > section.dojo-on"), p = read(PLACE, {});
+    if (!sec) return;
+    p[topic] = { id: sec.id, y: Math.max(0, Math.round(window.scrollY)), t: now() };
+    write(PLACE, p);
+  }
+
+  function startTopic() {
+    whoami();
+    NAME = document.body.getAttribute("data-dojo-name") || document.title;
+    if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+    var toc = document.getElementById("toc");
+    if (toc) toc.open = true;  // app.js closes it on small screens; here it is the chapter list
+    bar = document.createElement("div");
+    bar.className = "dojo-bar";
+    bar.innerHTML = '<a class="dojo-back" href="../">‹ Dojo</a><span class="dojo-title"></span>' +
+      '<button class="dojo-ch" type="button" aria-expanded="false">Chapters</button>';
+    titleEl = q(".dojo-title", bar);  // not bar.title: that is the element's own title attribute
+    document.body.insertBefore(bar, document.body.firstChild);
+    q(".dojo-ch", bar).addEventListener("click", function () { sheet(!document.documentElement.classList.contains("dojo-sheet")); });
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape") sheet(false); });
+    // A tap on the chapter already open doesn't change the hash: close the sheet and go to its top.
+    document.addEventListener("click", function (e) {
+      var a = e.target.closest && e.target.closest(".rail a[href^='#']");
+      if (a && a.getAttribute("href") === location.hash) { sheet(false); window.scrollTo(0, 0); }
+    });
+    addEventListener("hashchange", function () { route(false); });
+    var t0 = 0;
+    addEventListener("scroll", function () { clearTimeout(t0); t0 = setTimeout(keepPlace, 1000); }, { passive: true });
+    var firstHash = location.hash, moved = false;
+    ["touchstart", "wheel", "keydown", "mousedown"].forEach(function (ev) {
+      addEventListener(ev, function () { moved = true; ready = true; }, { passive: true, once: true });
+    });
+    route(true);
+    // Fonts and the browser's own jump to the #fragment can move things after the first paint: once loaded, put the
+    // reader back where they were, unless they have already moved. Only then start keeping the place.
+    addEventListener("load", function () { if (!moved && location.hash === firstHash) route(true); ready = true; });
+    var line = document.getElementById("sync");
+    if (line) window.dojoApp.watch(function (x) { line.textContent = says(x); });
+  }
+
+  function boot() {
+    whoami();
+    if (topic) startTopic();
+    var local = /^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(location.href);  // a local test server counts as secure
+    if ("serviceWorker" in navigator && (location.protocol === "https:" || local)) navigator.serviceWorker.register(new URL(topic ? "../sw.js" : "sw.js", location.href).href);
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
+})();
+</script>
+<style>
+:root {
+  --bg: #f4f4f1; --surface: #ffffff; --fg: #1a1c22; --muted: #5d6270; --line: #e1e2e6; --track: #e9eaee;
+  --body: "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --display: "Bricolage Grotesque", system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #111317; --surface: #1a1d23; --fg: #eceef2; --muted: #a3a9b6; --line: #2a2e37; --track: #2a2e37; }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16.5px/1.5 var(--body); -webkit-tap-highlight-color: transparent; }
+main {
+  max-width: 640px; margin: 0 auto;
+  padding: calc(28px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) calc(32px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+}
+h1 { font: 800 40px/1 var(--display); letter-spacing: -.02em; margin: 0 0 6px; }
+.lede { color: var(--muted); margin: 0 0 24px; }
+.card {
+  position: relative; overflow: hidden; background: var(--surface); border: 1px solid var(--line); border-radius: 16px;
+  padding: 20px 20px 18px 24px; margin: 0 0 16px;
+}
+.card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 6px; background: var(--c); }
+.tag { margin: 0 0 2px; font: 700 12.5px/1.2 var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--c); }
+.card h2 { font: 800 26px/1.1 var(--display); margin: 0 0 6px; }
+.tl { color: var(--muted); margin: 0 0 16px; font-size: 15px; }
+.meter { height: 8px; border-radius: 99px; background: var(--track); overflow: hidden; margin: 0 0 8px; }
+.meter i { display: block; height: 100%; width: 0; border-radius: 99px; background: var(--c); }
+.nums { margin: 0 0 16px; color: var(--muted); font-size: 14.5px; font-variant-numeric: tabular-nums; }
+.nums b { color: var(--fg); font-size: 17px; }
+.go {
+  display: flex; flex-direction: column; justify-content: center; min-height: 54px; padding: 10px 16px; border-radius: 12px;
+  background: var(--c); color: #fff; text-decoration: none; font-weight: 700;
+}
+.go span { font-weight: 400; font-size: 14px; opacity: .9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.list { display: inline-flex; align-items: center; min-height: 44px; margin-top: 6px; padding: 0 4px; color: var(--c); font-weight: 700; text-decoration: none; }
+@media (prefers-color-scheme: dark) { .tag, .list { filter: brightness(1.6); } }
+.foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 8px; color: var(--muted); font-size: 14px; }
+.foot button, dialog button {
+  min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface);
+  color: var(--fg); font: 600 15px/1 var(--body); cursor: pointer;
+}
+.tip { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 0 0 16px; font-size: 15px; }
+.tip button { margin-top: 8px; }
+dialog {
+  width: min(560px, calc(100vw - 24px)); border: 1px solid var(--line); border-radius: 16px; padding: 20px;
+  background: var(--surface); color: var(--fg);
+}
+dialog::backdrop { background: rgba(0, 0, 0, .35); }
+dialog h2 { font: 800 22px/1.2 var(--display); margin: 0 0 8px; }
+dialog p { margin: 0 0 12px; }
+dialog textarea { width: 100%; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); font: 13px/1.4 ui-monospace, Consolas, monospace; }
+.imp { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+.imp summary { cursor: pointer; font-weight: 700; min-height: 32px; }
+dialog input {
+  width: 100%; min-height: 44px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--fg); font: 15px/1.3 var(--body);
+}
+.row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.primary { background: var(--fg) !important; color: var(--bg) !important; border-color: var(--fg) !important; }
+.note { color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Dojo</h1>
+  <p class="lede">One 25-minute block at a time. Continue opens where you stopped.</p>
+  <div class="tip" id="tip" hidden>To keep Dojo as an app: tap <b>Share</b>, then <b>Add to Home Screen</b>.<br><button type="button" id="tipDone">Got it</button></div>
+  <div id="topics"></div>
+  <div class="foot"><span id="sync"></span><button type="button" id="openSync">Sync settings</button></div>
+</main>
+
+<dialog id="syncBox" aria-labelledby="syncH">
+  <h2 id="syncH">Sync</h2>
+  <p id="syncSays"></p>
+  <div id="hasKey">
+    <p class="note">Open the same private link on your computer, and your ticks and place follow you.</p>
+    <div class="row"><button type="button" class="primary" id="syncNow">Sync now</button><button type="button" id="copyLink">Copy my link</button></div>
+  </div>
+  <div id="noKey">
+    <p class="note" id="pasteSays">Paste the private link you were sent to sync this device.</p>
+    <input id="paste" type="url" inputmode="url" autocomplete="off" placeholder="https://vaibhav12287.github.io/dojo/#k=…" aria-label="Private link">
+    <div class="row"><button type="button" class="primary" id="useLink">Use link</button><button type="button" id="pasteBtn">Paste</button></div>
+  </div>
+  <details class="imp">
+    <summary>Bring ticks from the claude.ai version</summary>
+    <p class="note">On the claude.ai page of a course, tap <b>Copy my ticks</b>, then paste here. This only adds ticks.</p>
+    <textarea id="ticksIn" rows="3" autocomplete="off" aria-label="Copied ticks"></textarea>
+    <div class="row"><button type="button" id="importBtn">Import ticks</button></div>
+    <p class="note" id="impSays" role="status"></p>
+  </details>
+  <div class="row"><button type="button" id="closeSync">Close</button></div>
+</dialog>
+
+<script>
+(function () {
+  "use strict";
+  var TOPICS = [{"id":"dsa","name":"DSA Dojo","short":"DSA","tagline":"Arrays to dynamic programming in Python, with a checked LeetCode ladder per chapter.","color":"#3446b0","key":"dsa-dojo-solved-v1","unit":"problems","path":"dsa/","slugs":["concatenation-of-array","fizz-buzz","running-sum-of-1d-array","richest-customer-wealth","number-of-good-pairs","number-of-recent-calls","time-needed-to-buy-tickets","best-time-to-buy-and-sell-stock","merge-sorted-array","remove-duplicates-from-sorted-array","majority-element","move-zeroes","longest-common-prefix","pascals-triangle","rotate-array","product-of-array-except-self","maximum-subarray","spiral-matrix","rotate-image","string-compression","set-matrix-zeroes","next-permutation","first-missing-positive","two-sum","contains-duplicate","valid-anagram","isomorphic-strings","ransom-note","happy-number","design-hashmap","group-anagrams","top-k-frequent-elements","valid-sudoku","insert-delete-getrandom-o1","4sum-ii","brick-wall","longest-consecutive-sequence","max-points-on-a-line","valid-palindrome","valid-palindrome-ii","reverse-string","squares-of-a-sorted-array","is-subsequence","two-sum-ii-input-array-is-sorted","3sum","sort-colors","3sum-closest","4sum","container-with-most-water","trapping-rain-water","maximum-average-subarray-i","contains-duplicate-ii","longest-substring-without-repeating-characters","minimum-size-subarray-sum","max-consecutive-ones-iii","fruit-into-baskets","permutation-in-string","find-all-anagrams-in-a-string","subarray-product-less-than-k","number-of-substrings-containing-all-three-characters","maximum-points-you-can-obtain-from-cards","subarrays-with-k-different-integers","longest-repeating-character-replacement","minimum-window-substring","range-sum-query-immutable","find-pivot-index","subarray-sum-equals-k","subarray-sums-divisible-by-k","contiguous-array","range-sum-query-2d-immutable","car-pooling","continuous-subarray-sum","corporate-flight-bookings","number-of-submatrices-that-sum-to-target","fibonacci-number","power-of-two","powx-n","k-th-symbol-in-grammar","different-ways-to-add-parentheses","find-the-winner-of-the-circular-game","count-good-numbers","parsing-a-boolean-expression","sort-array-by-parity","height-checker","relative-sort-array","sort-an-array","kth-largest-element-in-an-array","sort-characters-by-frequency","sort-the-jumbled-numbers","h-index","maximum-gap","reverse-pairs","largest-number","count-of-smaller-numbers-after-self","binary-search","search-insert-position","first-bad-version","sqrtx","guess-number-higher-or-lower","find-minimum-in-rotated-sorted-array","koko-eating-bananas","time-based-key-value-store","find-first-and-last-position-of-element-in-sorted-array","capacity-to-ship-packages-within-d-days","search-a-2d-matrix","find-peak-element","single-element-in-a-sorted-array","minimum-number-of-days-to-make-m-bouquets","split-array-largest-sum","search-in-rotated-sorted-array","median-of-two-sorted-arrays","subsets","combinations","letter-combinations-of-a-phone-number","permutations","subsets-ii","combination-sum-ii","generate-parentheses","palindrome-partitioning","word-search","permutations-ii","restore-ip-addresses","sudoku-solver","combination-sum","n-queens","reverse-linked-list","merge-two-sorted-lists","linked-list-cycle","middle-of-the-linked-list","palindrome-linked-list","intersection-of-two-linked-lists","linked-list-cycle-ii","remove-nth-node-from-end-of-list","add-two-numbers","copy-list-with-random-pointer","swap-nodes-in-pairs","odd-even-linked-list","sort-list","find-the-duplicate-number","reverse-linked-list-ii","reorder-list","reverse-nodes-in-k-group","valid-parentheses","implement-queue-using-stacks","baseball-game","next-greater-element-i","min-stack","evaluate-reverse-polish-notation","daily-temperatures","asteroid-collision","remove-k-digits","car-fleet","next-greater-element-ii","online-stock-span","design-circular-queue","sum-of-subarray-minimums","sliding-window-maximum","basic-calculator","number-of-visible-people-in-a-queue","decode-string","largest-rectangle-in-histogram","maximal-rectangle","maximum-depth-of-binary-tree","invert-binary-tree","same-tree","binary-tree-inorder-traversal","diameter-of-binary-tree","balanced-binary-tree","subtree-of-another-tree","symmetric-tree","path-sum","binary-tree-level-order-traversal","binary-tree-right-side-view","count-good-nodes-in-binary-tree","construct-binary-tree-from-preorder-and-inorder-traversal","binary-tree-zigzag-level-order-traversal","count-complete-tree-nodes","maximum-width-of-binary-tree","path-sum-iii","flatten-binary-tree-to-linked-list","all-nodes-distance-k-in-binary-tree","serialize-and-deserialize-binary-tree","vertical-order-traversal-of-a-binary-tree","lowest-common-ancestor-of-a-binary-tree","binary-tree-maximum-path-sum","search-in-a-binary-search-tree","convert-sorted-array-to-binary-search-tree","minimum-absolute-difference-in-bst","two-sum-iv-input-is-a-bst","insert-into-a-binary-search-tree","validate-binary-search-tree","kth-smallest-element-in-a-bst","lowest-common-ancestor-of-a-binary-search-tree","delete-node-in-a-bst","binary-search-tree-iterator","construct-binary-search-tree-from-preorder-traversal","my-calendar-i","recover-binary-search-tree","kth-largest-element-in-a-stream","last-stone-weight","k-closest-points-to-origin","reorganize-string","find-k-pairs-with-smallest-sums","design-twitter","furthest-building-you-can-reach","single-threaded-cpu","merge-k-sorted-lists","find-median-from-data-stream","ipo","smallest-range-covering-elements-from-k-lists","task-scheduler","sliding-window-median","implement-trie-prefix-tree","design-add-and-search-words-data-structure","search-suggestions-system","replace-words","longest-word-in-dictionary","find-the-length-of-the-longest-common-prefix","maximum-xor-of-two-numbers-in-an-array","palindrome-pairs","stream-of-characters","word-search-ii","assign-cookies","lemonade-change","maximum-units-on-a-truck","jump-game","gas-station","hand-of-straights","partition-labels","valid-parenthesis-string","merge-triplets-to-form-target-triplet","boats-to-save-people","minimum-number-of-refueling-stops","jump-game-ii","candy","summary-ranges","merge-intervals","non-overlapping-intervals","minimum-number-of-arrows-to-burst-balloons","interval-list-intersections","divide-intervals-into-minimum-number-of-groups","meeting-rooms-ii","my-calendar-ii","maximum-number-of-events-that-can-be-attended","minimum-interval-to-include-each-query","data-stream-as-disjoint-intervals","insert-interval","range-module","find-if-path-exists-in-graph","flood-fill","number-of-islands","rotting-oranges","01-matrix","shortest-path-in-binary-matrix","pacific-atlantic-water-flow","surrounded-regions","is-graph-bipartite","max-area-of-island","number-of-provinces","keys-and-rooms","evaluate-division","shortest-path-in-a-grid-with-obstacles-elimination","sliding-puzzle","bus-routes","clone-graph","word-ladder","course-schedule","course-schedule-ii","redundant-connection","number-of-operations-to-make-network-connected","find-eventual-safe-states","minimum-height-trees","satisfiability-of-equality-equations","most-stones-removed-with-same-row-or-column","longest-increasing-path-in-a-matrix","alien-dictionary","parallel-courses-iii","accounts-merge","making-a-large-island","network-delay-time","cheapest-flights-within-k-stops","min-cost-to-connect-all-points","find-the-city-with-the-smallest-number-of-neighbors-at-a-threshold-distance","path-with-maximum-probability","number-of-ways-to-arrive-at-destination","minimum-obstacle-removal-to-reach-corner","reconstruct-itinerary","critical-connections-in-a-network","path-with-minimum-effort","swim-in-rising-water","climbing-stairs","min-cost-climbing-stairs","n-th-tribonacci-number","house-robber","house-robber-ii","decode-ways","coin-change","maximum-product-subarray","delete-and-earn","perfect-squares","combination-sum-iv","minimum-cost-for-tickets","word-break-ii","word-break","longest-valid-parentheses","unique-paths","unique-paths-ii","minimum-path-sum","maximal-square","longest-common-subsequence","edit-distance","longest-palindromic-substring","partition-equal-subset-sum","coin-change-ii","triangle","longest-palindromic-subsequence","palindromic-substrings","interleaving-string","last-stone-weight-ii","ones-and-zeroes","dungeon-game","cherry-pickup-ii","distinct-subsequences","wildcard-matching","target-sum","regular-expression-matching","longest-increasing-subsequence","longest-string-chain","best-time-to-buy-and-sell-stock-ii","house-robber-iii","number-of-longest-increasing-subsequence","largest-divisible-subset","best-time-to-buy-and-sell-stock-with-transaction-fee","predict-the-winner","stone-game","partition-array-for-maximum-sum","minimum-score-triangulation-of-polygon","partition-to-k-equal-sum-subsets","russian-doll-envelopes","best-time-to-buy-and-sell-stock-iii","best-time-to-buy-and-sell-stock-iv","stone-game-iii","minimum-cost-to-cut-a-stick","shortest-path-visiting-all-nodes","best-time-to-buy-and-sell-stock-with-cooldown","burst-balloons","single-number","number-of-1-bits","counting-bits","missing-number","reverse-bits","power-of-four","add-binary","single-number-ii","single-number-iii","bitwise-and-of-numbers-range","minimum-flips-to-make-a-or-b-equal-to-c","gray-code","divide-two-integers","sum-of-two-integers","palindrome-number","roman-to-integer","plus-one","excel-sheet-column-title","reverse-integer","string-to-integer-atoi","multiply-strings","count-primes","angle-between-hands-of-a-clock","fraction-to-recurring-decimal","detect-squares","linked-list-random-node","random-pick-with-weight","permutation-sequence","range-sum-query-mutable","range-frequency-queries","count-number-of-teams","my-calendar-iii","count-of-range-sum","falling-squares","longest-increasing-subsequence-ii","find-the-index-of-the-first-occurrence-in-a-string","repeated-substring-pattern","rotate-string","repeated-dna-sequences","count-and-say","longest-happy-prefix","shortest-palindrome","sum-of-scores-of-built-strings","longest-duplicate-substring","lru-cache","stock-price-fluctuation","design-browser-history","design-underground-system","seat-reservation-manager","design-a-number-container-system","online-election","maximum-frequency-stack","all-oone-data-structure","snapshot-array","lfu-cache"],"core":["concatenation-of-array","fizz-buzz","running-sum-of-1d-array","richest-customer-wealth","number-of-good-pairs","number-of-recent-calls","best-time-to-buy-and-sell-stock","merge-sorted-array","remove-duplicates-from-sorted-array","majority-element","rotate-array","product-of-array-except-self","maximum-subarray","spiral-matrix","rotate-image","first-missing-positive","two-sum","contains-duplicate","valid-anagram","group-anagrams","top-k-frequent-elements","valid-sudoku","insert-delete-getrandom-o1","longest-consecutive-sequence","valid-palindrome","two-sum-ii-input-array-is-sorted","3sum","sort-colors","container-with-most-water","trapping-rain-water","longest-substring-without-repeating-characters","minimum-size-subarray-sum","max-consecutive-ones-iii","fruit-into-baskets","permutation-in-string","longest-repeating-character-replacement","minimum-window-substring","range-sum-query-immutable","subarray-sum-equals-k","subarray-sums-divisible-by-k","contiguous-array","range-sum-query-2d-immutable","car-pooling","fibonacci-number","power-of-two","powx-n","k-th-symbol-in-grammar","sort-an-array","kth-largest-element-in-an-array","largest-number","binary-search","search-insert-position","find-minimum-in-rotated-sorted-array","koko-eating-bananas","time-based-key-value-store","find-first-and-last-position-of-element-in-sorted-array","capacity-to-ship-packages-within-d-days","search-a-2d-matrix","find-peak-element","search-in-rotated-sorted-array","median-of-two-sorted-arrays","subsets","combinations","letter-combinations-of-a-phone-number","permutations","subsets-ii","combination-sum-ii","generate-parentheses","palindrome-partitioning","word-search","combination-sum","n-queens","reverse-linked-list","merge-two-sorted-lists","linked-list-cycle","linked-list-cycle-ii","remove-nth-node-from-end-of-list","add-two-numbers","copy-list-with-random-pointer","reorder-list","reverse-nodes-in-k-group","valid-parentheses","implement-queue-using-stacks","min-stack","evaluate-reverse-polish-notation","daily-temperatures","asteroid-collision","remove-k-digits","car-fleet","sliding-window-maximum","decode-string","largest-rectangle-in-histogram","maximum-depth-of-binary-tree","invert-binary-tree","same-tree","binary-tree-inorder-traversal","diameter-of-binary-tree","balanced-binary-tree","subtree-of-another-tree","binary-tree-level-order-traversal","binary-tree-right-side-view","count-good-nodes-in-binary-tree","construct-binary-tree-from-preorder-and-inorder-traversal","serialize-and-deserialize-binary-tree","lowest-common-ancestor-of-a-binary-tree","binary-tree-maximum-path-sum","insert-into-a-binary-search-tree","validate-binary-search-tree","kth-smallest-element-in-a-bst","lowest-common-ancestor-of-a-binary-search-tree","delete-node-in-a-bst","binary-search-tree-iterator","kth-largest-element-in-a-stream","last-stone-weight","k-closest-points-to-origin","merge-k-sorted-lists","find-median-from-data-stream","task-scheduler","implement-trie-prefix-tree","design-add-and-search-words-data-structure","search-suggestions-system","word-search-ii","assign-cookies","jump-game","gas-station","hand-of-straights","partition-labels","valid-parenthesis-string","jump-game-ii","candy","merge-intervals","non-overlapping-intervals","minimum-number-of-arrows-to-burst-balloons","interval-list-intersections","divide-intervals-into-minimum-number-of-groups","insert-interval","find-if-path-exists-in-graph","number-of-islands","rotting-oranges","01-matrix","shortest-path-in-binary-matrix","pacific-atlantic-water-flow","surrounded-regions","is-graph-bipartite","clone-graph","word-ladder","course-schedule","course-schedule-ii","redundant-connection","number-of-operations-to-make-network-connected","longest-increasing-path-in-a-matrix","accounts-merge","network-delay-time","cheapest-flights-within-k-stops","min-cost-to-connect-all-points","path-with-minimum-effort","swim-in-rising-water","climbing-stairs","min-cost-climbing-stairs","house-robber","house-robber-ii","decode-ways","coin-change","maximum-product-subarray","word-break","unique-paths","unique-paths-ii","minimum-path-sum","maximal-square","longest-common-subsequence","edit-distance","longest-palindromic-substring","partition-equal-subset-sum","coin-change-ii","target-sum","regular-expression-matching","longest-increasing-subsequence","longest-string-chain","best-time-to-buy-and-sell-stock-ii","house-robber-iii","russian-doll-envelopes","best-time-to-buy-and-sell-stock-with-cooldown","burst-balloons","single-number","number-of-1-bits","counting-bits","missing-number","sum-of-two-integers","palindrome-number","roman-to-integer","reverse-integer","string-to-integer-atoi","multiply-strings","count-primes","random-pick-with-weight","range-sum-query-mutable","find-the-index-of-the-first-occurrence-in-a-string","repeated-dna-sequences","longest-happy-prefix","lru-cache","stock-price-fluctuation","snapshot-array","lfu-cache"],"chapters":{"start":"How this dojo teaches","bigo":"1 · Big-O and complexity","python":"2 · The Python toolkit","arrays":"3 · Arrays and strings","hashing":"4 · Hash maps and sets","two-pointers":"5 · Two pointers","sliding-window":"6 · Sliding window","prefix-sums":"7 · Prefix sums","recursion":"8 · Recursion","sorting":"9 · Sorting","binary-search":"10 · Binary search","backtracking":"11 · Backtracking","linked-lists":"12 · Linked lists","stacks-queues":"13 · Stacks and queues","trees":"14 · Binary trees","bst":"15 · Binary search trees","heaps":"16 · Heaps","tries":"17 · Tries","greedy":"18 · Greedy","intervals":"19 · Intervals","graphs":"20 · Graphs: BFS and DFS","topo-dsu":"21 · Topo sort and Union-Find","shortest-paths":"22 · Shortest paths and MST","dp-1d":"23 · DP foundations","dp-2d":"24 · Grids, strings, knapsacks","dp-advanced":"25 · Advanced DP","bits":"26 · Bit manipulation","math":"27 · Math and geometry","range-queries":"28 · Segment and Fenwick trees","string-algos":"29 · String algorithms","design":"30 · Data structure design","google":"The Google interview","plan":"Study route","cheatsheet":"Pattern picker"},"first":"start"},{"id":"sd","name":"System Design Dojo","short":"System Design","tagline":"HLD and LLD the way the interview runs: building blocks, theory, ten classic designs.","color":"#0b6a64","key":"sd-dojo-done-v1","unit":"practice items","path":"sd/","slugs":["est-ad-impressions","est-gist-ratios","est-ad-endpoint","est-hi-when","est-sdp-pastebin","est-sdp-aws-reads","est-sdp-twitter","est-video-boss","net-count-rtts","net-hi-essentials","net-sdp-cdn","net-sdp-aws-subnets","net-aws-eight-failures","net-ad-deadline","net-openconnect","net-sre-frontend-boss","api-ride-endpoints","api-hi-styles","api-stripe-keys","api-aws-tokens","api-hi-realtime","api-cursor-proof","api-slack-realtime","api-live-comments-boss","db-oversell-last-units","hi-data-modeling-grocery","sdp-sql-or-nosql","db-write-skew-pickers","hi-contention-hot-row","hi-dynamodb-cart-orders","bigtable-reversed-urls","hi-cassandra-channel-messages","hi-gopuff-inventory","spanner-why-transactions","se-bloom-size","hi-db-indexing-newest-orders","se-lsm-trace","bigtable-tablet-serving","hi-sketches-bloom-cms-hll","hi-cassandra-tombstones","se-column-store","se-write-amplification","hi-web-crawler-seen-urls","se-build-kv-engine","replication-quorum-pick","replication-failover-modes","replication-cap-follower","replication-split-brain","replication-dynamo-cart","replication-cassandra-quorum","replication-not-backup","replication-scaling-aws","replication-cross-device","replication-sloppy-quorum","sharding-mod-n-moves","sharding-key-orders","sharding-federation","sharding-virtual-nodes","sharding-figma","sharding-discord-hot-channel","sharding-social-graph","sharding-dynamo-partitions","sharding-bigtable-tablets","caching-hit-rate","hi-caching-concept","aws-caching-outage","caching-stale-set","hi-scaling-reads","hi-redis-leaderboard","sdp-query-cache","hi-distributed-cache","memcache-leases","lb-quarter-speed","hi-api-gateway","hi-networking-lb","lb-front-door","sre-lb-datacenter","sre-lb-frontend","lb-grpc-k8s","aws-shuffle-sharding","maglev-paper","qs-backlog-drain","hi-kafka","kafka-delivery-semantics","kafka-pull-vs-push","qs-poison-partition","qs-durable-queue","hi-leetcode","hi-flash-sale","async-little-law","hi-long-running-tasks","sqs-visibility-loop","mapreduce-backup-tasks","watermark-trace","sre-distributed-cron","hi-flink","sre-periodic-pipelines","celery-sqs-caveats","hi-top-k","search-postings-and","hi-elasticsearch","hi-db-indexing","mapreduce-inverted-index","search-sync-cdc","search-fanout-tail","bm25-saturation","typeahead-20m","google-1998-barrels","hi-fb-post-search","consistency-weakest-rung","hi-cap-theorem","gcounter-by-hand","dynamo-cart-resurface","quorum-read-goes-backwards","hi-cassandra-consistency","hi-ticketmaster-consistency","hi-google-docs","abd-linearizable-register","consensus-majority-sizes","raft-scope-election","kleppmann-fencing-tokens","consensus-pacer-failover","chubby-sequencers","hi-zookeeper-election","sre-split-brain","aws-leader-election","raft-commit-by-hand","raft-figure-8","dtx-outbox-crash","dtx-2pc-or-saga","dtx-c81-recovery","dtx-in-doubt-participant","hi-multi-step","hi-cdc-outbox","kafka-exactly-once","hi-payment-system","spanner-2pc-paxos","ids-snowflake-budget","ids-fill-stamps","rfc9562-uuidv7","twitter-snowflake","ids-worker-restart","kleppmann-timing","flickr-ticket-servers","ids-multi-region","spanner-commit-wait","rel-nines-budget","rel-chain-copies","sre-error-budget","aws-backoff-jitter","aws-load-shedding","aws-health-checks","dapper-sampling","sre-cascading-failures","hi-metrics-monitoring","rel-ad-server-plan","rl-bucket-burst","rl-boundary-burst","rl-shared-counter-race","cloudflare-sliding-counter","sre-client-throttling","hi-redis-rate-check","rl-login-limits","rl-client-on-429","hi-distributed-rate-limiter","rl-multi-region","sec-idor-fix","owasp-bola","sec-budget-write-checks","sec-key-rotation","sec-crypto-shred","owasp-password-storage","sec-credential-stuffing","sec-auth-service","zanzibar-authz","url-code-length","url-range-crash","sdp-pastebin","snowflake-length","url-custom-alias","hi-bitly","url-click-analytics","url-multi-region","kv-quorum-pick","kv-merkle-count","dynamo-techniques","hi-cassandra-write-path","kv-gossip-rounds","kv-tombstone-zombie","kv-cart-store-design","bigtable-vs-dynamo","kv-full-design","feed-fanout-math","snowflake-feed-ids","hi-fb-news-feed","feed-privacy-change","feed-threshold-cross","hi-scaling-reads-feed","hi-instagram","feed-cricket-final-boss","chat-gateway-count","chat-two-devices","discord-messages","slack-realtime","hi-realtime-updates","chat-lost-ack","hi-whatsapp","chat-huge-channel-boss","notif-lane-math","notif-quiet-hours","aws-queue-backlogs","stripe-idempotent-send","sre-cron-herd","aws-retry-jitter","notif-design-crash","hi-notification-system","notif-campaign-boss","vs-storage-hour","vs-buffer-drain","hi-large-blobs","hi-transcode-crash","hi-ready-status","netflix-open-connect","rfc8216-live-edge","hi-youtube","vs-live-final","fs-insert-cost","fs-index-size","fs-offline-conflict","hi-dropbox","magic-pocket-immutable","hi-sync-nudge","gfs-master","boss-gc-race","geohash-precision","hi-proximity-search","hi-uber","h3-hexagons","hi-gopuff","hi-tinder","nearest-k-rings","hi-yelp","boss-nearby-cars","adclick-watermark-trace","hi-flink-ad-click-aggregation","hi-big-data-structures","kafka-idempotent-producer","sre-pipelines","mapreduce-recount","hi-ad-click-aggregator","hi-top-k-ad-click-aggregation","hi-metrics-monitoring-ad-click-aggregation","boss-budget-pacing","seat-race-trace","hi-ticketmaster","hi-contention","stripe-idempotency-ticketing-payments","recon-three-payments","kleppmann-fencing","hi-flash-sale-ticketing-payments","lld-movie-booking","hi-payment-system-ticketing-payments","boss-reconcile-day","oop-square-rectangle","oop-plug-netbanking","oop-class-relationships","oop-split-invoice","sdp-deck-of-cards","oop-stack-overflow","sdp-online-chat","oop-online-shopping","dp-name-the-pattern","rg-strategy-vs-state","dp-traffic-signal","rg-wrappers","sdp-call-center","rg-command-undo","dp-online-auction","dp-atm","dp-cricinfo","conc-lost-update","conc-last-seat","lld-logging-framework","conc-bounded-buffer","conc-transfers","hi-contention-concurrency","lld-pub-sub","lld-concert-tickets","kleppmann-locking","conc-scheduler","sdp-parking-lot","lld-vending-machine","lld-library-drill","mc-parking-lot","lld-lru-cache","lld-tic-tac-toe","lld-elevator","lld-splitwise","lld-movie-tickets","lld-chess"],"core":["est-ad-impressions","est-gist-ratios","est-ad-endpoint","est-sdp-pastebin","net-count-rtts","net-hi-essentials","net-sdp-aws-subnets","net-aws-eight-failures","api-ride-endpoints","api-hi-styles","api-stripe-keys","api-aws-tokens","api-hi-realtime","db-oversell-last-units","hi-data-modeling-grocery","db-write-skew-pickers","hi-contention-hot-row","hi-gopuff-inventory","se-bloom-size","hi-db-indexing-newest-orders","se-lsm-trace","bigtable-tablet-serving","replication-quorum-pick","replication-failover-modes","replication-split-brain","replication-cross-device","sharding-mod-n-moves","sharding-key-orders","sharding-virtual-nodes","sharding-figma","caching-hit-rate","hi-caching-concept","aws-caching-outage","caching-stale-set","hi-scaling-reads","lb-quarter-speed","hi-api-gateway","lb-front-door","sre-lb-datacenter","qs-backlog-drain","hi-kafka","kafka-delivery-semantics","hi-leetcode","async-little-law","hi-long-running-tasks","sqs-visibility-loop","mapreduce-backup-tasks","watermark-trace","search-postings-and","hi-elasticsearch","mapreduce-inverted-index","search-sync-cdc","typeahead-20m","consistency-weakest-rung","hi-cap-theorem","gcounter-by-hand","dynamo-cart-resurface","hi-ticketmaster-consistency","consensus-majority-sizes","raft-scope-election","kleppmann-fencing-tokens","consensus-pacer-failover","raft-commit-by-hand","dtx-outbox-crash","dtx-2pc-or-saga","dtx-c81-recovery","dtx-in-doubt-participant","hi-multi-step","ids-snowflake-budget","ids-fill-stamps","twitter-snowflake","ids-worker-restart","rel-nines-budget","rel-chain-copies","sre-error-budget","aws-backoff-jitter","sre-cascading-failures","rl-bucket-burst","rl-boundary-burst","rl-shared-counter-race","cloudflare-sliding-counter","hi-distributed-rate-limiter","sec-idor-fix","sec-budget-write-checks","sec-key-rotation","sec-credential-stuffing","url-code-length","url-range-crash","sdp-pastebin","hi-bitly","kv-quorum-pick","kv-merkle-count","dynamo-techniques","kv-cart-store-design","feed-fanout-math","hi-fb-news-feed","feed-privacy-change","feed-threshold-cross","chat-gateway-count","chat-two-devices","discord-messages","hi-whatsapp","notif-lane-math","notif-quiet-hours","aws-queue-backlogs","notif-design-crash","vs-storage-hour","vs-buffer-drain","hi-large-blobs","hi-youtube","fs-insert-cost","fs-index-size","fs-offline-conflict","hi-dropbox","magic-pocket-immutable","geohash-precision","hi-proximity-search","hi-uber","h3-hexagons","adclick-watermark-trace","hi-flink-ad-click-aggregation","hi-ad-click-aggregator","hi-top-k-ad-click-aggregation","seat-race-trace","hi-ticketmaster","hi-contention","stripe-idempotency-ticketing-payments","recon-three-payments","oop-square-rectangle","oop-plug-netbanking","oop-class-relationships","oop-split-invoice","sdp-deck-of-cards","dp-name-the-pattern","rg-strategy-vs-state","dp-traffic-signal","rg-wrappers","dp-atm","conc-lost-update","conc-last-seat","conc-bounded-buffer","conc-transfers","hi-contention-concurrency","sdp-parking-lot","mc-parking-lot","lld-elevator","lld-splitwise"],"chapters":{"start":"How this dojo teaches","estimation":"1 · Estimation","networking":"2 · How a request travels","apis":"3 · API design","databases":"4 · Databases and modeling","storage-engines":"5 · Storage engines and indexes","replication":"6 · Replication","sharding":"7 · Sharding","caching":"8 · Caching","load-balancing":"9 · Load balancers and gateways","queues-streams":"10 · Queues and streams","async-processing":"11 · Async, batch and streams","search-indexes":"12 · Search and typeahead","consistency":"13 · Consistency and CAP","consensus":"14 · Consensus and locks","distributed-transactions":"15 · Distributed transactions","time-ids":"16 · Time and unique IDs","reliability":"17 · Reliability","rate-limiting":"18 · Rate limiting","security":"19 · Security","url-shortener":"20 · URL shortener","kv-store":"21 · Key-value store","news-feed":"22 · News feed","chat":"23 · Chat","notifications":"24 · Notifications","video-streaming":"25 · Video streaming","file-sync":"26 · File storage and sync","proximity":"27 · Proximity and ride matching","ad-click-aggregation":"28 · Ad click aggregation","ticketing-payments":"29 · Tickets and payments","oop-solid":"30 · Objects and SOLID","design-patterns":"31 · Design patterns","concurrency":"32 · Concurrency","machine-coding":"33 · The machine-coding round","interview":"The interview","write-ups":"Writing HLD and LLD","plan":"Study route","cheatsheet":"Trade-off picker"},"first":"start"}];
+  var app = window.dojoApp, $ = function (id) { return document.getElementById(id); };
+  app.topics(TOPICS.map(function (t) { return t.id; }));
+
+  // Ticks made in a topic page before the app layer knew them still count here.
+  function progress(t) {
+    var s = app.load().topics[t.id] || null, d = app.done(s), items = (s && s.items) || {}, legacy = {}, k;
+    try { legacy = JSON.parse(localStorage.getItem(t.key) || "{}") || {}; } catch (e) {}
+    for (k in legacy) if (legacy[k] && !items[k]) d[k] = 1;
+    return {
+      all: t.slugs.filter(function (x) { return d[x]; }).length,
+      core: t.core.filter(function (x) { return d[x]; }).length,
+      last: s && s.last
+    };
+  }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function render() {
+    var box = $("topics");
+    box.textContent = "";
+    TOPICS.forEach(function (t) {
+      var p = progress(t), card = el("article", "card"), meter = el("div", "meter"), bar = el("i");
+      card.style.setProperty("--c", t.color);
+      card.appendChild(el("p", "tag", t.short));
+      card.appendChild(el("h2", null, t.name));
+      card.appendChild(el("p", "tl", t.tagline));
+      bar.style.width = (t.core.length ? Math.round(100 * p.core / t.core.length) : 0) + "%";
+      meter.appendChild(bar);
+      meter.setAttribute("role", "img");
+      meter.setAttribute("aria-label", p.core + " of " + t.core.length + " core done");
+      card.appendChild(meter);
+      var nums = el("p", "nums"), b = el("b", null, String(p.core));
+      nums.appendChild(b);
+      nums.appendChild(document.createTextNode(" of " + t.core.length + " core · " + p.all + " of " + t.slugs.length + " " + t.unit));
+      card.appendChild(nums);
+      var at = p.last && t.chapters[p.last.id] ? p.last.id : "", go = el("a", "go", at ? "Continue" : "Start here");
+      go.href = t.path + "#" + (at || t.first);
+      go.appendChild(el("span", null, t.chapters[at || t.first] || ""));
+      card.appendChild(go);
+      var list = el("a", "list", "All chapters");
+      list.href = t.path;
+      card.appendChild(list);
+      box.appendChild(card);
+    });
+  }
+  window.dojoLauncher = render;
+  render();
+
+  var says = $("sync"), dlg = $("syncBox");
+  app.watch(function (st) { says.textContent = app.says(st); $("syncSays").textContent = app.says(st); });
+  function showBox() {
+    var k = app.key();
+    $("hasKey").hidden = !k;  // the paste box always shows, so a new or corrected link can replace the old one
+    $("pasteSays").textContent = k ? "Got a new private link? Paste it here to use it on this device." : "Paste the private link you were sent to sync this device.";
+    if (dlg.showModal) dlg.showModal(); else dlg.setAttribute("open", "");
+  }
+  function closeBox() { if (dlg.close) dlg.close(); else dlg.removeAttribute("open"); }
+  $("openSync").onclick = showBox;
+  $("closeSync").onclick = closeBox;
+  $("syncNow").onclick = function () { app.sync(); };
+  $("useLink").onclick = function () {
+    if (app.setKey($("paste").value)) { $("paste").value = ""; showBox(); } else $("syncSays").textContent = "That isn't the full private link.";
+  };
+  $("pasteBtn").onclick = function () {
+    if (!navigator.clipboard || !navigator.clipboard.readText) { $("syncSays").textContent = "Long-press the box and choose Paste."; return; }
+    navigator.clipboard.readText().then(function (t) { $("paste").value = t; }, function () { $("syncSays").textContent = "Long-press the box and choose Paste."; });
+  };
+  $("importBtn").onclick = function () {
+    app.importTicks($("ticksIn").value, TOPICS).then(function (r) {
+      if (!r) { $("impSays").textContent = "That isn't the copied ticks text (or this device can't save). Tap Copy my ticks on the claude.ai page again."; return; }
+      $("ticksIn").value = "";
+      $("impSays").textContent = "Added " + r.added + " tick" + (r.added === 1 ? "" : "s") + " to " + r.topic.name + ".";
+      render();
+    });
+  };
+  $("copyLink").onclick = function () {
+    var link = location.origin + location.pathname + "#k=" + app.key();
+    if (!navigator.clipboard) { $("syncSays").textContent = link; return; }
+    navigator.clipboard.writeText(link).then(function () { $("syncSays").textContent = "Link copied. Keep it private."; },
+      function () { $("syncSays").textContent = link; });
+  };
+
+  var standalone = navigator.standalone === true || (window.matchMedia && matchMedia("(display-mode: standalone)").matches), seen = false;
+  try { seen = !!localStorage.getItem("dojo-tip"); } catch (e) {}
+  $("tip").hidden = standalone || seen || !/iPhone|iPad/.test(navigator.userAgent);
+  $("tipDone").onclick = function () { $("tip").hidden = true; try { localStorage.setItem("dojo-tip", "1"); } catch (e) {} };
+
+  app.sync();
+})();
+</script>
+</body>
+</html>
