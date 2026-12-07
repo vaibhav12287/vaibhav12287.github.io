@@ -2,7 +2,7 @@
 // Pages come from the network and fall back to this device's copy when offline or slow (4 s). Every page is cached at
 // install, so a topic opens offline even if it was never opened online. Only "dojo-v-" caches are ever deleted: the
 // site's other apps keep theirs.
-var CACHE = "dojo-v-b46781d864", EXT = "dojo-ext", FILES = ["./", "manifest.json", "icon-180.png", "icon-192.png", "icon-512.png", "dsa/", "sd/"];
+var CACHE = "dojo-v-92c2effeb5", EXT = "dojo-ext", FILES = ["./", "manifest.json", "icon-180.png", "icon-192.png", "icon-512.png", "dsa/", "sd/"];
 
 self.addEventListener("install", function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) {

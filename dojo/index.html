@@ -263,7 +263,8 @@ function dojoMerge(a, b) {
     importTicks: importTicks, place: function (id) { var p = read(PLACE, {}); return has(p, id) ? p[id] : null; },
     out: function () { return inflight; },  // the sync in flight, if any (tests wait on it)
     watch: function (f) { watchers.push(f); f(st); },
-    topics: function (list) { ids = list; }
+    topics: function (list) { ids = list; },
+    chapters: function () { return order().map(function (id) { return [id, label(id)]; }); }  // [[id, label]] in reading order
   };
 
   // ---- one chapter at a time ----

@@ -354,7 +354,8 @@ function dojoMerge(a, b) {
     importTicks: importTicks, place: function (id) { var p = read(PLACE, {}); return has(p, id) ? p[id] : null; },
     out: function () { return inflight; },  // the sync in flight, if any (tests wait on it)
     watch: function (f) { watchers.push(f); f(st); },
-    topics: function (list) { ids = list; }
+    topics: function (list) { ids = list; },
+    chapters: function () { return order().map(function (id) { return [id, label(id)]; }); }  // [[id, label]] in reading order
   };
 
   // ---- one chapter at a time ----
@@ -489,9 +490,14 @@ function dojoMerge(a, b) {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
 })();
 </script>
-<script>// Listen: reads the open chapter aloud with the device's own voice (Web Speech API), for learning by ear in the
-// foreground (iOS stops speech when the screen locks or the app is left; a Wake Lock keeps the screen on meanwhile).
-// One utterance per sentence. Pause cancels and remembers the sentence: speechSynthesis.pause() is unreliable on iOS.
+<script>// Listen: reads the open chapter aloud, for learning by ear.
+// - Recorded voice: where audio.py has recorded the chapter (a natural voice made on the owner's PC), that file plays.
+//   It keeps playing with the screen locked and has lock-screen controls. It is used only while its fingerprint (sig)
+//   matches the page's text.
+// - Device voice (Web Speech API) otherwise: foreground only (iOS stops speech when the screen locks or the app is left;
+//   a Wake Lock keeps the screen on meanwhile). One utterance per sentence. Pause cancels and remembers the sentence:
+//   speechSynthesis.pause() is unreliable on iOS.
+// Both read the same queue:
 // - Questions: a pause to think (8 s, 20 s, or until tapped), then the answer.
 // - Checkpoints: a stop for the break.
 // - Tables: read row by row.
@@ -502,15 +508,51 @@ function dojoMerge(a, b) {
   var PREFS = "dojo-listen-v1", AT = "dojo-listen-at-v1", RATES = [0.85, 1, 1.15, 1.3, 1.5], THINKS = [8, 20, 0];
 
   // ---- words a voice can say ----
-  var SUP = { "⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4", "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9" };
+  var SUP = { "⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4", "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9",
+    "ⁿ": "n", "ᵐ": "m", "ᵏ": "k", "ᴸ": "L", "ᵗ": "t", "ʰ": "h", "ⁱ": "i", "ʲ": "j", "ˣ": "x", "⁺": " plus ", "⁻": " minus " };
+  function power(m, b, e) {  // n², 2ⁿ, xⁿ⁻¹, 2²⁵ (a whole run of superscripts is one power)
+    return b + (e === "²" ? " squared" : e === "³" ? " cubed" : " to the power " + e.replace(/./g, function (c) { return SUP[c]; }).replace(/\s+/g, " ").trim());
+  }
+  function arr(a) { return a === "a" ? "A-" : a + " "; }  // a hyphen makes a voice say the letter A, not the article
+  // Code in the prose, said the way a person reads it aloud (voices drop <, > and |, and say "slash" and "asterisk").
+  function code(s) {
+    return s
+      .replace(/\bI\/O\b/g, "I O").replace(/\b24\/7\b/g, "24 7").replace(/\b0\/1\b/g, "zero-one")
+      .replace(/<(\w[\w-]*)>/g, "$1")  // <token>: a placeholder is said as its name
+      .replace(/\b(\w+)\[([^\[\]:]*):([^\[\]:]*)\]/g, function (m, a, i, j) { return arr(a) + "from " + (i.trim() || "the start") + " to " + (j.trim() || "the end"); })
+      .replace(/\b(\w+)\[([^\[\]]{1,20})\]\[([^\[\]]{1,20})\]/g, function (m, a, i, j) { return arr(a) + "at " + i + ", " + j; })
+      .replace(/\b(\w+)\[([^\[\]]{1,40})\]/g, function (m, a, i) { return arr(a) + "at " + i; })
+      .replace(/\[\]/g, " an empty list ").replace(/\[([^\[\]]{1,60})\]/g, "the list $1").replace(/\[([^\[\]]{1,80})\]/g, "the list $1")
+      .replace(/\{\}/g, " an empty map ").replace(/\{([^{}]{1,80})\}/g, function (m, x) {
+        return /:\s/.test(x) ? "the map " + x.replace(/([^\s,:]+):\s/g, "$1 to ") : /,|^[\d\s]+$/.test(x) ? "the set " + x : x;
+      })
+      .replace(/->/g, " to ").replace(/<-/g, " from ")
+      .replace(/==/g, " equals ").replace(/!=/g, " is not equal to ").replace(/<=/g, " at most ").replace(/>=/g, " at least ")
+      .replace(/<</g, " shifted left by ").replace(/>>/g, " shifted right by ")
+      .replace(/\+=/g, " plus equals ").replace(/-=/g, " minus equals ").replace(/\^=/g, " XOR equals ").replace(/\*\*/g, " to the power ")
+      .replace(/\s\/\/\s/g, " floor divided by ").replace(/=/g, " equals ").replace(/</g, " less than ").replace(/>/g, " greater than ")
+      .replace(/\*/g, " times ").replace(/(\S) % (?=\S)/g, "$1 mod ").replace(/(\S) - (?=\S)/g, "$1 minus ")
+      .replace(/\s\/\s/g, ", ").replace(/\bHTTP\/(?=\d)/g, "HTTP ").replace(/([A-Za-z])\/s\b/g, "$1 per second")  // a / b / c lists
+      .replace(/(^|[\s(])([A-Za-z]{2,})\/([A-Za-z]{2,})(?=[\s,.;:!?)]|$)/g, "$1$2-$3")  // read/write: a pair, said as one
+      .replace(/(^|[^\w\/])([0-9]+|[A-Za-zα-ω])\s?\/\s?([0-9]+|[A-Za-zα-ω(])(?![\w\/])/g, "$1$2 over $3")
+      .replace(/\)\s?\/\s?([0-9]+|[A-Za-zα-ω(])(?![\w\/])/g, ") over $1")  // n/2, 1/δ; paths keep "slash"
+      .replace(/\|([^|\s]{1,12})\|/g, "the size of $1").replace(/\|/g, " or ").replace(/\^/g, " XOR ").replace(/&/g, " and ")
+      .replace(/~(?=\s?[0-9])/g, "about ").replace(/~/g, " not ")
+      .replace(/(^|[\s(])@([A-Za-z][\w.]*)/g, "$1the $2 decorator").replace(/(^|\s)_(?=\s)/g, "$1underscore")
+      .replace(/\s?\+\s?…\s?\+\s?/g, " plus and so on, up to ").replace(/…/g, "...")
+      .replace(/⌈([^⌉]{1,40})⌉/g, "the ceiling of $1").replace(/⌊([^⌋]{1,40})⌋/g, "the floor of $1")
+      .replace(/∅/g, " the empty set ").replace(/½/g, " a half ");
+  }
   function norm(s) {
     s = String(s || "").replace(/\s+/g, " ").trim();
     if (!s) return "";
-    return s
+    return code(s
       .replace(/O\(([^()]{1,40})\)/g, function (m, x) { return "O of " + x; })
-      .replace(/([A-Za-z0-9)])²/g, "$1 squared").replace(/([A-Za-z0-9)])³/g, "$1 cubed")
-      .replace(/([0-9])([⁰¹²³⁴⁵⁶⁷⁸⁹]+)/g, function (m, b, e) { return b + " to the power " + e.replace(/./g, function (c) { return SUP[c]; }); })
-      .replace(/₹\s?([0-9][0-9,.]*)/g, "$1 rupees")
+      .replace(/([A-Za-z0-9)\]])([⁰¹²³⁴⁵⁶⁷⁸⁹ⁿᵐᵏᴸᵗʰⁱʲˣ⁺⁻]+)/g, power)
+      .replace(/log₂\s?/g, "log base 2 of ").replace(/[₀-₉]/g, function (c) { return String(c.charCodeAt(0) - 8320); })
+      .replace(/\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b/g, "$1 dot $2 dot $3 dot $4")  // an IP address
+      .replace(/(\d)\.(\d)/g, "$1 point $2"))  // voices pause at the dot: "twelve. five"
+      .replace(/₹\s?([0-9][0-9,]*(?: point [0-9]+)?)( (?:lakh|crore|thousand|million|billion))?/g, "$1$2 rupees")
       .replace(/([0-9])\s?ns\b/g, "$1 nanoseconds").replace(/([0-9])\s?(µs|μs)/g, "$1 microseconds").replace(/([0-9])\s?ms\b/g, "$1 milliseconds")
       .replace(/([0-9])\s?Gbps\b/g, "$1 gigabits a second").replace(/([0-9])\s?Mbps\b/g, "$1 megabits a second")
       .replace(/([0-9])\s?KB\b/g, "$1 kilobytes").replace(/([0-9])\s?MB\b/g, "$1 megabytes").replace(/([0-9])\s?GB\b/g, "$1 gigabytes")
@@ -605,8 +647,9 @@ function dojoMerge(a, b) {
       }
       if (t === "DETAILS") {
         var sum = c.querySelector(":scope > summary"), head = sum ? words(sum) : "";
-        if (head) say(c, head);
-        if (isQuestion(norm(head)) || (c.parentElement && c.parentElement.classList.contains("quiz"))) {
+        var reveal = /^\s*(show (the )?)?(answers?|solution)\s*$/i.test(head);  // "Show the answer": the question came just before
+        if (head && !reveal) say(c, head);
+        if (reveal || isQuestion(norm(head)) || (c.parentElement && c.parentElement.classList.contains("quiz"))) {
           q.push({ el: c, think: true });
           say(c, "Answer.");
         }
@@ -633,7 +676,46 @@ function dojoMerge(a, b) {
     return q;
   }
 
-  window.dojoListen = { norm: norm, sentences: sentences, queue: queue };  // the player below and test.js use these
+  // The queue's fingerprint (FNV-1a): a recording is played only with the text it was made from.
+  function sig(Q) {
+    var s = Q.map(function (it) { return it.halt ? "~halt" : it.think ? "~think" : it.text; }).join("\n"), h = 2166136261;
+    for (var i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0;
+    return h.toString(36) + "." + Q.length;
+  }
+  function endLine(next) { return next ? "End of chapter. Next is " + norm(next) + "." : "End of chapter."; }
+  // The cue playing at second t of part p: the last that starts by then. cues: [[part, seconds], ...] in reading order.
+  function at(cues, p, t) {
+    var lo = 0, hi = cues.length - 1;
+    while (lo < hi) {
+      var mid = (lo + hi + 1) >> 1, c = cues[mid];
+      if (c[0] < p || (c[0] === p && c[1] <= t + 0.05)) lo = mid; else hi = mid - 1;
+    }
+    return lo;
+  }
+  // For audio.py: a page opened with ?narration writes every chapter's queue as JSON into <pre id="dojo-narration">.
+  // b numbers the blocks (a new element starts a new one); hd marks headings. Both set the pauses in the recording.
+  function narration() {
+    var list = window.dojoApp && window.dojoApp.chapters ? window.dojoApp.chapters() : [];
+    var out = list.map(function (c, i) {
+      var Q = queue(document.getElementById(c[0])), b = -1, last = null;
+      return { id: c[0], name: c[1], sig: sig(Q), end: endLine(list[i + 1] && list[i + 1][1]), items: Q.map(function (it) {
+        if (it.el !== last) { b++; last = it.el; }
+        if (it.halt) return { b: b, halt: 1 };
+        if (it.think) return { b: b, think: 1 };
+        return /^H[1-6]$/.test(it.el.tagName.toUpperCase()) ? { b: b, t: it.text, hd: 1 } : { b: b, t: it.text };
+      }) };
+    });
+    var pre = document.createElement("pre");
+    pre.id = "dojo-narration";
+    pre.textContent = JSON.stringify(out);
+    document.body.appendChild(pre);
+  }
+
+  window.dojoListen = { norm: norm, sentences: sentences, queue: queue, sig: sig, at: at };  // the player below and test.js use these
+  if (window.location && /[?&]narration(&|$)/.test(window.location.search)) {
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", narration); else narration();
+    return;
+  }
   var synth = window.speechSynthesis;
   if (!synth || !window.SpeechSynthesisUtterance) return;  // no voice on this device: no Listen button
 
@@ -646,17 +728,27 @@ function dojoMerge(a, b) {
   function keep() { try { localStorage.setItem(PREFS, JSON.stringify(prefs)); } catch (e) {} }
   var Q = [], k = 0, playing = false, token = 0, timer = 0, watch = 0, utter = null, lock = null, sec = null, mark = null;
   var remoteFailed = false, userScroll = 0, fab, bar, btn, rateBtn, thinkBtn, pick, info;
+  // The recorded voice: mode "rec" plays rec (this chapter's recording) through one <audio>; part is the file loaded.
+  var AUDIO = "/dojo-audio/", mode = "voice", rec = null, audio = null, part = -1;
+  window.dojoListen.state = function () {  // for tests
+    return { mode: mode, k: k, n: Q.length, part: part, t: audio ? audio.currentTime : 0, playing: playing, rec: !!rec, paused: !audio || audio.paused };
+  };
 
-  // ---- voices: the owner's pick, else Indian English first; voices that need the network are dropped once they fail ----
+  // ---- voices: the owner's pick, else the most natural-sounding (quality first: a compact voice sounds robotic in any
+  // accent), Indian English breaking ties. Apple's novelty and Eloquence voices are left out; voices that need the
+  // network are dropped once they fail ----
   function voices() {
-    return synth.getVoices().filter(function (v) { return /^en(-|_|$)/i.test(v.lang) && (v.localService || !(remoteFailed || navigator.onLine === false)); })
-      .sort(function (a, b) {
-        function score(v) {
-          return (/en[-_]IN/i.test(v.lang) ? 4 : /en[-_]GB/i.test(v.lang) ? 2 : /en[-_]US/i.test(v.lang) ? 1 : 0) +
-            (/premium|enhanced|natural|neural|online/i.test(v.name) ? 3 : 0) + (v.localService ? 0.5 : 0);
-        }
-        return score(b) - score(a);
-      });
+    return synth.getVoices().filter(function (v) {
+      return /^en(-|_|$)/i.test(v.lang) && (v.localService || !(remoteFailed || navigator.onLine === false)) &&
+        !/eloquence|speech\.synthesis\.voice/i.test(v.voiceURI || "");
+    }).sort(function (a, b) {
+      function score(v) {
+        var id = v.name + " " + (v.voiceURI || "");
+        return (/premium/i.test(id) ? 8 : /enhanced|natural|neural|online/i.test(id) ? 6 : /^google/i.test(v.name) ? 3 : /compact/i.test(id) ? 0 : 1) +
+          (/en[-_]IN/i.test(v.lang) ? 2 : /en[-_](GB|US)/i.test(v.lang) ? 1 : 0) + (v.localService ? 0.5 : 0);
+      }
+      return score(b) - score(a);
+    });
   }
   function voice() { var all = voices(); return all.filter(function (v) { return v.name === prefs.voice; })[0] || all[0] || null; }
   function fillVoices() {
@@ -684,6 +776,72 @@ function dojoMerge(a, b) {
     } catch (e) {}
   }
   function savedAt() { try { return (JSON.parse(localStorage.getItem(AT) || "{}") || {})[topicId()] || null; } catch (e) { return null; } }
+  function clearAt() { try { var all = JSON.parse(localStorage.getItem(AT) || "{}") || {}; delete all[topicId()]; localStorage.setItem(AT, JSON.stringify(all)); } catch (e) {} }
+
+  // ---- the recorded voice ----
+  // <AUDIO><topic>/<chapter>.json: {sig, parts: [{f, d}], cues: [[part, seconds]]}, one cue per queue item and one for
+  // the closing line. A new part starts after each checkpoint, so the stop for the break is the end of a file, which
+  // holds even with the screen locked. It is fetched when a chapter opens, so a tap on Listen plays at once: iOS
+  // starts audio only inside the tap.
+  function prefetch() {
+    var s = document.querySelector("main > section.dojo-on"), id = s && s.id, base = AUDIO + topicId() + "/";
+    if (!id || (rec && rec.id === id) || !window.fetch) return;
+    rec = null;
+    fetch(base + encodeURIComponent(id) + ".json").then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+      var now = document.querySelector("main > section.dojo-on");
+      if (j && j.parts && j.cues && now && now.id === id) { j.id = id; j.base = base; rec = j; }
+    }).catch(function () {});
+  }
+  function recorded() {
+    return !!(rec && sec && rec.id === sec.id && rec.sig === sig(Q) && rec.cues.length === Q.length + 1 && navigator.onLine !== false);
+  }
+  function seek(go) {  // the recording from queue item k
+    var c = rec.cues[Math.min(k, rec.cues.length - 1)];
+    if (part !== c[0]) { part = c[0]; audio.src = rec.base + rec.parts[part].f + "#t=" + c[1].toFixed(2); }
+    else try { audio.currentTime = c[1]; } catch (e) {}  // older Safari throws before the file's details have loaded
+    audio.defaultPlaybackRate = audio.playbackRate = prefs.rate;
+    audio.muted = !!window.__dojoMute;  // tests run silently
+    if (!go) return;
+    var p = audio.play();
+    if (p && p.catch) p.catch(function (e) { if (e && e.name === "NotAllowedError" && mode === "rec") { playing = false; show(); } });
+  }
+  function tick() {  // the highlight follows the recording; a question waits longer than the recorded 8 s if asked to
+    if (mode !== "rec" || !Q.length || audio.paused) return;
+    var i = at(rec.cues, part, audio.currentTime);
+    if (i === k) return;
+    var step = i === k + 1;
+    k = i;
+    highlight(Q[k] ? Q[k].el : null);
+    saveAt();
+    show();
+    if (step && Q[k] && Q[k].think && prefs.think !== 8) {
+      k++;  // the answer is next
+      pause();
+      if (!prefs.think) { info.textContent = "Your turn"; return; }
+      var my = token;
+      timer = setTimeout(function () { if (my === token && !playing && Q.length) play(); }, prefs.think * 1000);
+    }
+  }
+  function ended() {
+    if (mode !== "rec" || !Q.length) return;
+    if (part + 1 >= rec.parts.length) { clearAt(); stop(); return; }  // the chapter is done
+    var i = k;
+    while (i < rec.cues.length && rec.cues[i][0] <= part) i++;
+    k = i;  // a checkpoint: stopped for the break; Play goes on after it
+    playing = false;
+    highlight(Q[k] ? Q[k].el : null);
+    saveAt();
+    show();
+  }
+  function media() {  // what the lock screen shows
+    if (!("mediaSession" in navigator) || !window.MediaMetadata) return;
+    var h = sec && sec.querySelector("h2");
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: h ? h.textContent.trim() : document.title,
+        artist: document.body.getAttribute("data-dojo-name") || "Dojo", album: "Dojo",
+        artwork: [{ src: new URL("../icon-512.png", location.href).href, sizes: "512x512", type: "image/png" }] });
+    } catch (e) {}
+  }
 
   function highlight(el) {
     if (mark === el) return;
@@ -707,6 +865,8 @@ function dojoMerge(a, b) {
     rateBtn.textContent = prefs.rate + "×";
     thinkBtn.textContent = prefs.think ? "Think " + prefs.think + "s" : "Think: tap";
     info.textContent = Q.length > 1 ? Math.min(100, Math.round(100 * k / Q.length)) + "%" : "";
+    pick.hidden = mode === "rec" || pick.options.length < 2;  // a recording has its own voice
+    if ("mediaSession" in navigator) navigator.mediaSession.playbackState = mode === "rec" && on ? (playing ? "playing" : "paused") : "none";
   }
   function wake(on) {
     if (on && navigator.wakeLock && !lock) {
@@ -761,13 +921,30 @@ function dojoMerge(a, b) {
       if (!started && !retry) speak(true); else { k++; speak(); }
     }, 1000);
   }
-  function play() { if (!Q.length) return; playing = true; speak(); wake(true); show(); }  // speak first: iOS wants it inside the tap
-  function pause() { playing = false; token++; clearTimeout(timer); clearInterval(watch); synth.cancel(); wake(false); show(); }
-  function stop() { pause(); Q = []; k = 0; highlight(null); show(); }
+  // Play starts inside the tap (iOS allows audio and speech only there). A recording goes on with the screen locked, so
+  // it needs no Wake Lock; it resumes from the start of the sentence it stopped in, as the device voice does.
+  function play() {
+    if (!Q.length) return;
+    playing = true;
+    clearTimeout(timer);
+    if (mode === "rec") { seek(true); media(); highlight(Q[k] && Q[k].el); saveAt(); } else { speak(); wake(true); }
+    show();
+  }
+  function pause() {
+    playing = false; token++; clearTimeout(timer); clearInterval(watch);
+    if (mode === "rec") audio.pause(); else synth.cancel();
+    wake(false); show();
+  }
+  function stop() {
+    pause(); Q = []; k = 0; highlight(null);
+    if (audio && audio.getAttribute("src")) { audio.removeAttribute("src"); audio.load(); }
+    part = -1; mode = "voice";
+    show();
+  }
   function finish() {
     var next = document.querySelector(".dojo-pager a.next b"), my = ++token;
-    try { var all = JSON.parse(localStorage.getItem(AT) || "{}") || {}; delete all[topicId()]; localStorage.setItem(AT, JSON.stringify(all)); } catch (e) {}
-    Q = [{ el: null, final: true, text: next ? "End of chapter. Next is " + norm(next.textContent) + "." : "End of chapter." }];
+    clearAt();
+    Q = [{ el: null, final: true, text: endLine(next && next.textContent) }];
     k = 0;
     highlight(null);
     utter = utterance(Q[0].text, my, stop);
@@ -796,6 +973,7 @@ function dojoMerge(a, b) {
       while (from > 0 && Q[from - 1].el === Q[from].el) from--;  // from the start of that block
     }
     k = Math.max(0, from);
+    mode = recorded() ? "rec" : "voice";
     play();
   }
   // Back and Skip move a whole block (a paragraph, a list item, a table row, a question), not a sentence.
@@ -808,8 +986,11 @@ function dojoMerge(a, b) {
       if (i > 0 && k - i < 2) { i--; var prev = Q[i].el; while (i > 0 && Q[i - 1].el === prev) i--; }
     }
     k = Math.max(0, Math.min(i, Q.length));
-    token++; clearTimeout(timer); clearInterval(watch); synth.cancel();
-    if (playing) speak(); else { highlight(Q[k] && Q[k].el); saveAt(); show(); }
+    token++; clearTimeout(timer); clearInterval(watch);
+    if (mode === "voice") synth.cancel();
+    if (playing && mode === "voice") { speak(); return; }
+    highlight(Q[k] && Q[k].el); saveAt(); show();
+    if (playing) seek(true);
   }
 
   function build() {
@@ -849,7 +1030,8 @@ function dojoMerge(a, b) {
       else if (act === "rate") {
         prefs.rate = RATES[(RATES.indexOf(prefs.rate) + 1) % RATES.length] || 1;
         keep();
-        if (playing) { token++; synth.cancel(); speak(); } else show();
+        if (mode === "rec") { audio.defaultPlaybackRate = audio.playbackRate = prefs.rate; show(); }
+        else if (playing) { token++; synth.cancel(); speak(); } else show();
       } else if (act === "think") {
         prefs.think = THINKS[(THINKS.indexOf(prefs.think) + 1) % THINKS.length];
         keep();
@@ -859,21 +1041,44 @@ function dojoMerge(a, b) {
     pick.addEventListener("change", function () {
       prefs.voice = pick.value;
       keep();
-      if (playing) { token++; synth.cancel(); speak(); }
+      if (playing && mode === "voice") { token++; synth.cancel(); speak(); }
     });
+    audio = new Audio();
+    audio.preload = "none";
+    audio.addEventListener("timeupdate", tick);
+    audio.addEventListener("ended", ended);
+    // Paused or played from outside (a call, the lock screen, headphones): the bar follows.
+    audio.addEventListener("pause", function () { if (mode === "rec" && playing && !audio.ended) { playing = false; token++; show(); } });
+    audio.addEventListener("play", function () { if (mode === "rec" && !playing && Q.length) { playing = true; show(); } });
+    audio.addEventListener("error", function () {  // the recording failed (offline, say): the device voice goes on from here
+      if (mode !== "rec" || !audio.getAttribute("src") || !Q.length) return;
+      mode = "voice"; rec = null; part = -1;
+      if (playing) { token++; speak(); wake(true); }
+      show();
+    });
+    if ("mediaSession" in navigator) {
+      var acts = {
+        play: function () { if (Q.length && !playing) play(); }, pause: function () { if (playing) pause(); },
+        previoustrack: function () { jump(-1); }, nexttrack: function () { jump(1); },
+        seekbackward: function () { if (mode === "rec") audio.currentTime = Math.max(0, audio.currentTime - 10); },
+        seekforward: function () { if (mode === "rec") audio.currentTime = Math.min(audio.duration || 0, audio.currentTime + 10); }, stop: stop
+      };
+      Object.keys(acts).forEach(function (a) { try { navigator.mediaSession.setActionHandler(a, acts[a]); } catch (e) {} });
+    }
     fillVoices();
     if (synth.addEventListener) synth.addEventListener("voiceschanged", fillVoices); else synth.onvoiceschanged = fillVoices;
     addEventListener("online", function () { remoteFailed = false; fillVoices(); });
     ["wheel", "touchmove"].forEach(function (ev) { addEventListener(ev, function () { if (playing) userScroll = Date.now(); }, { passive: true }); });
-    // A new chapter stops the reading. Leaving the app on a phone pauses it (iOS stops speech in the background) and
-    // cancels the speech and timers for real; coming back needs a tap.
-    addEventListener("hashchange", function () { stop(); });
+    // A new chapter stops the reading. Leaving the app on a phone pauses the device voice (iOS stops speech in the
+    // background) and cancels the speech and timers for real; coming back needs a tap. A recording plays on.
+    addEventListener("hashchange", function () { stop(); prefetch(); });
     document.addEventListener("visibilitychange", function () {
-      if (document.hidden && playing && navigator.maxTouchPoints > 0) pause();
-      if (!document.hidden && playing) wake(true);
+      if (document.hidden && playing && mode === "voice" && navigator.maxTouchPoints > 0) pause();
+      if (!document.hidden && playing && mode === "voice") wake(true);
     });
     addEventListener("pagehide", function () { synth.cancel(); });
     if (synth.speaking || synth.pending) synth.cancel();  // nothing left over from an earlier page
+    prefetch();
     show();
     new MutationObserver(show).observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
   }
