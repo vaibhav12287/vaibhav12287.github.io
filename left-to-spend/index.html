@@ -75,6 +75,7 @@ button.row:active,.row.tap:active{background:var(--fill)}
 .row .fig small{display:block;color:var(--ink3);font-size:12px}
 .row.off .name,.row.off .fig{color:var(--ink3)}
 .row.off .fig{text-decoration:line-through}
+.row.later .name,.row.later .fig{color:var(--ink3)} /* counts next month: grey, not struck out */
 .row.total{font-weight:600}
 .row .chev{flex:none;width:7px;height:7px;border:solid var(--ink3);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);margin-left:2px}
 .in{color:var(--good)}
@@ -424,6 +425,30 @@ function own(manual, keep, mail) {
     return true;
   });
 }
+// Each credit card's statement day, from its statements and AmEx's statement mail (Dec 2026). His rule (18 Dec): a
+// card spend made after its statement is on next month's bill, which next month's pay settles, so it counts next
+// month. A spend on the statement day itself already lands on the next bill (Axis 2938's of 15 Nov did). Tata Neu
+// HDFC 0802 and DCB Niyo close on the 1st, so they bill a calendar month and aren't here; nor is any bank account.
+var STATEMENT_DAY = [['Axis', '2938', 15], ['Axis', '2157', 22], ['Axis', '2188', 22], ['ICICI', '4003', 20],
+  ['HDFC', '0171', 20], ['SBI', '9770', 23], ['HSBC', '4937', 11], ['AmEx', '1005', 23]];
+// The month whose bill a row is on. The card is found by its label's last digits (2-3 digits by their tail: SBI
+// statements print "70" for 9770), or, with no digits, by a label that is only the bank's name (the hand form's AmEx).
+function billMonth(r) {
+  var ym = String(r.date).slice(0, 7), label = String(r.card || '').trim(), tail = label.replace(/\D/g, '').slice(-4);
+  var hit = STATEMENT_DAY.filter(function (c) { return tail.length >= 2 ? c[1].slice(-tail.length) === tail : label.toLowerCase() === c[0].toLowerCase(); });
+  if (hit.length !== 1) return ym;
+  var last = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).getUTCDate();
+  return +String(r.date).slice(8, 10) >= Math.min(hit[0][2], last) ? addMonths(ym, 1) : ym;
+}
+// Spending moves to its bill's month: one dated this month but billed next goes on the 'next' line, shown and not
+// counted. One he left out shows in both months, so the choice can be undone from either. Every other line (the
+// rules, EMI) keeps its date's month, and so does money in: a refund lowers the bill already out (RBI's rule).
+function billed(r, line, why, month) {
+  var cal = String(r.date).slice(0, 7), bill = line === 'spend' || line === 'skipped' ? billMonth(r) : cal;
+  if (cal !== month && bill !== month) return null;
+  if (line === 'spend' && bill !== month) return ['next', 'after its statement, counts next month'];
+  return [line, line === 'spend' && cal !== month ? 'on this month\'s bill' : why];
+}
 // Card alerts and spends added by hand in this month, each counted or not, with the reason.
 function calcSpends(alerts, manual, emis, skips, jarvis, month, udhar) {
   var moved = new Set(emis.filter(function (e) { return e.txn && e.removed !== true; }).map(function (e) { return e.txn; })
@@ -431,15 +456,16 @@ function calcSpends(alerts, manual, emis, skips, jarvis, month, udhar) {
   var k = sets(skips);
   return alerts.concat(own(manual, handOut, alerts)
     .map(function (m) { return Object.assign({}, m, {card: m.card || 'Added by hand', time: m.date + 'T06:30:00Z', hand: true}); }))
-    .filter(function (r) { return String(r.date).slice(0, 7) === month && Number(r.amount) > 0; })
+    .filter(function (r) { return Number(r.amount) > 0; })
     .map(function (r) {
       // What he typed himself is his call; rows Jarvis made from an SMS or a statement are bank data and take the rules
       // like a bank mail (an Anthropic charge by SMS is the Claude subscription already in fixed costs, 6 Dec).
       var rule = (r.hand && !jarvisRow(r)) || k.kept.has(r.id) ? null : RULES.filter(function (x) { return x[0].test(r.name); })[0];
       var line = moved.has(r.id) ? 'emi' : k.skipped.has(r.id) ? 'skipped' : rule ? rule[2] : 'spend';
-      var why = moved.has(r.id) ? 'moved to EMI' : k.skipped.has(r.id) ? 'left out by you' : rule ? rule[1] : '';
-      return {id: r.id, ref: String(r.ref || ''), date: r.date, time: String(r.time), name: String(r.name), card: String(r.card || ''), amount: Number(r.amount), line: line, counted: line === 'spend', why: why, hand: !!r.hand};
+      var b = billed(r, line, moved.has(r.id) ? 'moved to EMI' : k.skipped.has(r.id) ? 'left out by you' : rule ? rule[1] : '', month);
+      return b && {id: r.id, ref: String(r.ref || ''), date: r.date, time: String(r.time), name: String(r.name), card: String(r.card || ''), amount: Number(r.amount), line: b[0], counted: b[0] === 'spend', why: b[1], hand: !!r.hand};
     })
+    .filter(Boolean)
     .reduce(function (out, r) { return out.concat(withUdhar(r, tagsOf(udhar), {spend: true, skipped: true})); }, [])
     .concat(handUdhar(udhar, month, true))
     .sort(function (a, b) { return b.time.localeCompare(a.time); });
@@ -471,6 +497,8 @@ function tagsOf(udhar) { return (udhar || []).filter(function (u) { return u.rem
 // transfers keep theirs. The tagged part moves to the udhar line; the rest, if any, stays where it was.
 function withUdhar(r, tags, open) {
   var t = tags.filter(function (u) { return u.txn === r.id || (u.ref && r.ref && u.ref === r.ref); });
+  // On next month's bill it becomes udhar there; here it only says so, and a tap opens the tag instead of adding a second.
+  if (t.length && r.line === 'next') return [Object.assign({}, r, {why: 'udhar, counts next month', udhar: t[0].id, pid: t[0].pid, ukind: t[0].kind})];
   if (!t.length || !open[r.line]) return [r];
   var amt = Math.min(r.amount, t.reduce(function (s, u) { return s + Number(u.amount); }, 0));
   var part = Object.assign({}, r, {id: r.id + '~u', amount: amt, line: 'udhar', counted: false, why: 'udhar', udhar: t[0].id, pid: t[0].pid, ukind: t[0].kind});
@@ -544,9 +572,10 @@ function calcMonth(emisNow, spends, credits, now) {
 }
 // Everything debited and credited this month, split by the line each one counts on.
 var OUT_LINES = [['spend', 'spending'], ['maa', 'to Maa'], ['invest', 'invested'], ['emi', 'in EMIs and fixed costs'], ['udhar', 'udhar given or paid back'],
-  ['internal', 'card bills and own transfers'], ['skipped', 'left out by you']];
+  ['next', 'on next month\'s card bills'], ['internal', 'card bills and own transfers'], ['skipped', 'left out by you']];
 var IN_LINES = [['in', 'counted'], ['maa', 'from Maa'], ['invest', 'from investments'], ['udhar', 'udhar borrowed or got back'], ['internal', 'own transfers and returns'], ['skipped', 'left out by you']];
-function calcFlow(spends, credits) {
+function calcFlow(spends, credits, month) {
+  spends = spends.filter(function (r) { return String(r.date).slice(0, 7) === month; }); // debited this month: last month's on this bill aren't
   var split = function (list, lines) {
     return lines.map(function (l) { return [l[1], list.filter(function (r) { return r.line === l[0]; }).reduce(function (s, r) { return s + r.amount; }, 0)]; })
       .filter(function (p) { return p[1] > 0; });
@@ -602,7 +631,8 @@ function calcShops(spends) {
 function calcDaily(spends, month, lastDay) {
   var days = [];
   for (var i = 1; i <= lastDay; i++) days.push({date: month + '-' + (i < 10 ? '0' : '') + i, amount: 0, count: 0});
-  spends.filter(function (s) { return s.counted; }).forEach(function (s) { var d = days[+s.date.slice(8, 10) - 1]; if (d) { d.amount += s.amount; d.count += 1; } });
+  // A spend from last month on this month's bill counts in the month, not on any of its days.
+  spends.filter(function (s) { return s.counted && s.date.slice(0, 7) === month; }).forEach(function (s) { var d = days[+s.date.slice(8, 10) - 1]; if (d) { d.amount += s.amount; d.count += 1; } });
   return days;
 }
 function calcCards(spends) {
@@ -721,6 +751,7 @@ function stamp() {
   if (!S.at) { $('stamp').textContent = ''; return; }
   var t = istOf(S.at).toISOString(), d = t.slice(0, 10);
   $('stamp').textContent = S.loading ? 'Refreshing…' : S.d && S.d.left ? 'Reading ' + S.d.left + ' more alerts…'
+    : S.d && !S.hist[addMonths(snapMonth(), -1)] ? 'Reading last month\'s card spends…'
     : (S.d && S.d.stale ? 'Gmail is busy, showing ' : 'Updated ') + (d === today() ? '' : dayLabel(d) + ', ') + t.slice(11, 16);
 }
 function row(o) { // {name, detail, fig, figSmall, off, act, cls, chev}
@@ -740,14 +771,16 @@ function ranks(list, color, max) {
 function compute() {
   var d = S.d, month = snapMonth(), st = d.store;
   var now = month === thisMonth() ? istNow() : new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0, 12));
-  var spends = calcSpends(d.alerts, st.spends, st.emis, st.skips, d.jarvis, month, st.udhar);
+  var prev = S.hist[addMonths(month, -1)] || {alerts: [], credits: []}; // its card spends after a statement are on this month's bills
+  var spends = calcSpends(d.alerts.concat(prev.alerts), st.spends, st.emis, st.skips, d.jarvis, month, st.udhar);
   var credits = calcCredits(d.credits || [], st.spends, st.skips, month, st.udhar);
   var emisNow = calcEmis(st.emis, d.jarvis, month);
-  return {month: month, now: now, spends: spends, credits: credits, emis: emisNow, m: calcMonth(emisNow, spends, credits, now), flow: calcFlow(spends, credits), shops: calcShops(spends),
+  return {month: month, now: now, spends: spends, credits: credits, emis: emisNow, m: calcMonth(emisNow, spends, credits, now), flow: calcFlow(spends, credits, month), shops: calcShops(spends),
     udhar: calcUdhar(st.people, st.udhar, st.splitwise)};
 }
 function render() {
   if (!S.d) return;
+  if (!S.hist[addMonths(snapMonth(), -1)]) loadHistory([addMonths(snapMonth(), -1)]);
   S.view = compute();
   $('wait').hidden = true; $('fail').hidden = true; $('gate').hidden = true; $('tabs').hidden = false;
   ['overview', 'spends', 'emis', 'udhar', 'insights'].forEach(function (t) { $('v-' + t).hidden = t !== S.tab; });
@@ -759,13 +792,16 @@ function render() {
 }
 
 function drawOverview() {
-  var v = S.view, r = v.m, over = r.left < 0, room = r.budget + r.received + r.udharIn - r.udharOut;
+  // Until last month's card spends on this month's bills are in, the figure would be too good: wait for them.
+  var ready = !!S.hist[addMonths(S.view.month, -1)];
+  var v = S.view, r = v.m, over = ready && r.left < 0, room = r.budget + r.received + r.udharIn - r.udharOut;
   $('hero').classList.toggle('over', over);
   $('heroLabel').innerHTML = over
     ? '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5 15 14H1z" opacity=".18"/><path d="M8 1.5 15 14H1zm0 4v4m0 2v.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Over budget'
     : 'Left to spend';
-  $('figure').textContent = inr(Math.abs(r.left));
-  $('perDay').textContent = over ? 'EMIs and fixed costs alone take ' + inr(r.emis) + ' of the ' + inr(r.budget) + ' left after Maa and investments.'
+  $('figure').textContent = ready ? inr(Math.abs(r.left)) : '…';
+  $('perDay').textContent = !ready ? 'Adding last month\'s card spends that are on this month\'s bills…'
+    : over ? 'EMIs and fixed costs alone take ' + inr(r.emis) + ' of the ' + inr(r.budget) + ' left after Maa and investments.'
     : inr(r.per_day) + ' a day for the ' + r.days_left + ' days left' + (r.borrowed ? ', counting ' + inr(r.borrowed) + ' you borrowed' : '');
   var total = Math.max(room, r.emis + r.spent) || 1, w = function (x) { return (100 * Math.max(0, x) / total).toFixed(2) + '%'; };
   $('meter').innerHTML = '<i style="width:' + w(Math.min(r.emis, total)) + ';background:var(--emi)"></i><i style="width:' + w(r.spent) + ';background:var(--spent)"></i>';
@@ -776,6 +812,7 @@ function drawOverview() {
   if (over) $('mark').style.left = w(room);
   // A planned line says what actually went out and came back this month, and whether the net has passed the plan.
   var total = function (list, ln) { return list.filter(function (x) { return x.line === ln; }).reduce(function (s, x) { return s + x.amount; }, 0); };
+  var later = total(v.spends, 'next'); // card spends after a statement: next month's
   var line = function (ln, plan, sent, back) {
     var o = total(v.spends, ln), b = total(v.credits, ln), net = o - b;
     var moved = o || b ? [o ? inr(o) + ' ' + sent : '', b ? inr(b) + ' ' + back : ''].filter(Boolean).join(', ') : 'Nothing yet';
@@ -786,7 +823,8 @@ function drawOverview() {
     row({name: 'To Maa', detail: esc(line('maa', r.maaPlan, 'sent', 'came back')), fig: '− ' + inr(r.maa), act: 'seg:all'}) +
     row({name: 'Invested', detail: esc(line('invest', r.investPlan, 'invested', 'taken out')), fig: '− ' + inr(r.invest), act: 'seg:all'}) +
     row({name: 'EMIs and fixed costs', detail: v.emis.length + ' this month', fig: '− ' + inr(r.emis), act: 'tab:emis'}) +
-    row({name: 'Spent', detail: v.spends.filter(function (s) { return s.counted; }).length + ' spends so far', fig: '− ' + inr(r.spent), act: 'tab:spends'}) +
+    row({name: 'Spent', detail: v.spends.filter(function (s) { return s.counted; }).length + ' spends so far' + (later ? ', plus ' + inr(later) + ' on ' + MONTHS[+addMonths(v.month, 1).slice(5, 7) - 1] + '\'s card bills' : ''),
+      fig: '− ' + inr(r.spent), act: 'tab:spends'}) +
     (r.udharOut || r.udharIn ? row({name: 'Udhar', detail: esc([r.udharOut ? inr(r.udharOut) + ' given or paid back' : '', r.udharIn ? inr(r.udharIn) + ' borrowed or got back' : ''].filter(Boolean).join(', ')),
       fig: (r.udharOut >= r.udharIn ? '− ' : '+ ') + inr(Math.abs(r.udharOut - r.udharIn)), figCls: r.udharIn > r.udharOut ? 'in' : '', act: 'tab:udhar'}) : '') +
     row({name: 'Came in', detail: r.received ? 'Every credit counts, added back' : 'Nothing yet this month', fig: '+ ' + inr(r.received), figCls: r.received ? 'in' : '', act: 'seg:in'}) +
@@ -818,12 +856,14 @@ function drawSpends() {
           list.map(function (r) {
             var out = r.line === 'internal' || r.line === 'skipped'; // only these count nowhere
             var why = r.line === 'udhar' ? KIND_LABEL[r.ukind].toLowerCase() + ', udhar with ' + who(r.pid) : r.why;
-            return row({name: esc(r.hand && r.udhar ? 'Udhar with ' + who(r.pid) : nice(r.name)), detail: esc(why ? r.card + ', ' + why : r.card), fig: (r.came ? '+ ' : '') + inr(r.amount, true), figCls: r.came && !out ? 'in' : '', off: out, act: (r.came ? 'in:' : 'out:') + r.id});
+            return row({name: esc(r.hand && r.udhar ? 'Udhar with ' + who(r.pid) : nice(r.name)), detail: esc(why ? r.card + ', ' + why : r.card), fig: (r.came ? '+ ' : '') + inr(r.amount, true),
+              figCls: r.came && !out && r.line !== 'next' ? 'in' : '', off: out, cls: r.line === 'next' ? 'later' : '', act: (r.came ? 'in:' : 'out:') + r.id});
           }).join('');
       }).join('') : '<p class="empty">' + (S.seg === 'in' ? 'Nothing has come in this month.' : 'Nothing has gone out this month.') + '</p>') + '</div>';
     $('spendFoot').textContent = S.seg === 'in'
       ? 'Every credit counts: money in is added back, money from Maa or from investments counts on their lines. Your own transfers, salary and card bill payments coming back stay out. Card refunds and cash send no alert, so add those with Add.'
-      : 'Every debit counts: spending here, money to Maa, investments and EMI payments on their own lines. Greyed rows are card bill payments and your own transfers, which would count the same money twice, or ones you left out.';
+      : 'Every debit counts: spending here, money to Maa, investments and EMI payments on their own lines. Greyed rows are card bill payments and your own transfers, which would count the same money twice, or ones you left out. ' +
+        'A card spend from the card\'s statement day on is on next month\'s bill, so it counts next month: greyed here, counted there.';
   }
   $('spendBody').innerHTML = body;
 }
@@ -925,7 +965,7 @@ function drawInsights() {
   var counted = v.spends.filter(function (s) { return s.counted; });
   var daily = calcDaily(v.spends, m, last), upto = m === thisMonth() ? +today().slice(8, 10) : last;
   var big = daily.slice().sort(function (a, b) { return b.amount - a.amount; })[0];
-  var avg = v.m.spent / Math.max(1, upto);
+  var avg = daily.reduce(function (s, d) { return s + d.amount; }, 0) / Math.max(1, upto); // this month's days only
   $('kpis').innerHTML =
     '<div class="tile"><p>Spent so far</p><b>' + inr(v.m.spent) + '</b><small>' + counted.length + ' spends</small></div>' +
     '<div class="tile"><p>Daily average</p><b>' + inr(avg) + '</b><small>over ' + upto + ' day' + (upto === 1 ? '' : 's') + '</small></div>' +
@@ -941,15 +981,16 @@ function drawInsights() {
 
   var months = [];
   for (var i = 5; i >= 1; i--) months.push(addMonths(m, -i));
-  var st = S.d.store, missing = months.filter(function (x) { return !S.hist[x]; });
+  // A month also takes the card spends its month before made after a statement, so one month more is read.
+  var st = S.d.store, missing = [addMonths(m, -6)].concat(months).filter(function (x) { return !S.hist[x]; });
   // Each month's spending beside what came in that month, so a month of big transfers out shows the money that came in for them.
   var lineSum = function (list, ln) { return list.filter(function (r) { return r.line === ln; }).reduce(function (s, r) { return s + r.amount; }, 0); };
   var monthly = months.map(function (x) {
-    var h = S.hist[x];
-    if (!h) return {month: x, amount: 0, came: 0, known: false};
-    return {month: x, known: true, amount: lineSum(calcSpends(h.alerts, st.spends, st.emis, st.skips, S.d.jarvis, x, st.udhar), 'spend'),
+    var h = S.hist[x], p = S.hist[addMonths(x, -1)];
+    if (!h || !p) return {month: x, amount: 0, came: 0, known: false};
+    return {month: x, known: true, amount: lineSum(calcSpends(h.alerts.concat(p.alerts), st.spends, st.emis, st.skips, S.d.jarvis, x, st.udhar), 'spend'),
       came: lineSum(calcCredits(h.credits, st.spends, st.skips, x, st.udhar), 'in')};
-  }).concat([{month: m, amount: v.m.spent, came: v.m.received, known: true, now: true}]);
+  }).concat([{month: m, amount: v.m.spent, came: v.m.received, known: !!S.hist[addMonths(m, -1)], now: true}]);
   columnChart($('c-monthly'), monthly.map(function (x) {
     var name = MONTHS[+x.month.slice(5, 7) - 1] + ' ' + x.month.slice(0, 4) + (x.now ? ', so far' : '');
     return {tick: MON[+x.month.slice(5, 7) - 1], parts: [{v: x.amount, color: 'var(--spent)'}, {v: x.came, color: 'var(--context)'}],
@@ -981,23 +1022,26 @@ function drawInsights() {
   var cards = calcCards(v.spends);
   $('c-cards').innerHTML = cards.length ? ranks(cards.map(function (c) { return {name: c.name, amount: c.amount, sub: Math.round(100 * c.amount / Math.max(1, v.m.spent)) + '% of spending'}; }), 'var(--spent)') : '<p class="empty">No spending yet this month.</p>';
 }
-// Past months for the monthly chart, one at a time; each is read from Gmail once (in parts, for Gmail's per-minute
-// limit) and then kept on the server. A failed read waits and tries again while Insights is open.
+// Past months (this month's figures, Insights, an EMI's history), one at a time from one queue, so a month asked for
+// while another loads waits its turn. Each is read from Gmail once (in parts, for Gmail's per-minute limit) and then
+// kept on the server. A failed read tries again; a month the server refuses (out of its range) is dropped.
 function loadHistory(list) {
+  var q = S.histQ = S.histQ || [];
+  list.forEach(function (m) { if (!S.hist[m] && q.indexOf(m) < 0) q.push(m); });
   if (S.histBusy) return;
   S.histBusy = true;
   var next = function () {
-    var ym = list.shift();
-    if (!ym) { S.histBusy = false; keep(); if (S.tab === 'insights') render(); return; }
+    var ym = q.shift();
+    if (!ym) { S.histBusy = false; keep(); render(); return; }
     run('month', {month: ym}).then(function (r) {
-      if (r.left) { list.unshift(ym); return setTimeout(next, 30000); }
+      if (r.left) { q.unshift(ym); return setTimeout(next, 30000); }
       S.hist[ym] = {alerts: r.alerts, credits: r.credits};
-      if (S.tab === 'insights') render();
+      render(); // last month's card spends change this month's figures, not only Insights
       if (S.emiView && !$('p-emiview').hidden) drawEmiView();
       next();
-    }, function () {
-      list.unshift(ym);
-      setTimeout(function () { if (S.tab === 'insights') next(); else S.histBusy = false; }, 20000);
+    }, function (e) {
+      if (!e.bad) q.unshift(ym);
+      setTimeout(next, e.bad ? 0 : 20000);
     });
   };
   next();
@@ -1102,7 +1146,7 @@ function act(a) {
   if (kind === 'udhar') { var ue = (S.d.store.udhar || []).filter(function (x) { return x.id === id; })[0]; if (ue) openUdhar('edit', ue); return; }
   var r = (kind === 'in' ? S.view.credits : S.view.spends).filter(function (x) { return x.id === id; })[0];
   if (!r) return;
-  if (r.line === 'udhar') { var ut = (S.d.store.udhar || []).filter(function (x) { return x.id === r.udhar; })[0]; if (ut) openUdhar('edit', ut); return; }
+  if (r.line === 'udhar' || r.udhar) { var ut = (S.d.store.udhar || []).filter(function (x) { return x.id === r.udhar; })[0]; if (ut) openUdhar('edit', ut); return; }
   if (r.why === 'moved to EMI') {
     var e = S.d.store.emis.filter(function (x) { return x.txn === r.id && x.removed !== true; })[0];
     if (e) openEmi('edit', e);
@@ -1110,8 +1154,8 @@ function act(a) {
   }
   S.picked = r;
   var acts = [];
-  if (r.line === 'spend') acts.push({label: 'Turn into an EMI', run: function () { var from = r.date.slice(0, 7); openEmi('move', {name: nice(r.name), from: from, to: addMonths(from, 2), txn: r.id}); }});
-  if (r.line === 'spend' || r.line === 'in' || r.line === 'skipped') acts.push({label: 'This is udhar', run: function () { openUdhar('txn', r); }});
+  if (r.line === 'spend' || (r.line === 'next' && !r.came)) acts.push({label: 'Turn into an EMI', run: function () { var from = billMonth(r); openEmi('move', {name: nice(r.name), from: from, to: addMonths(from, 2), txn: r.id}); }});
+  if (r.line === 'spend' || r.line === 'in' || r.line === 'skipped' || r.line === 'next') acts.push({label: 'This is udhar', run: function () { openUdhar('txn', r); }});
   var nowhere = r.line === 'internal' || r.line === 'skipped';
   acts.push(nowhere ? {label: r.came ? 'Count it as money in' : 'Count it as spending', run: function () { mark(false); }} : {label: 'Don\'t count it', run: function () { mark(true); }});
   if (r.hand) acts.push({label: 'Remove', danger: true, run: drop});
