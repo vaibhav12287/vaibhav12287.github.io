@@ -351,6 +351,7 @@ input::-webkit-inner-spin-button,input::-webkit-outer-spin-button{-webkit-appear
 
 <script>
 var EXEC = 'https://script.google.com/macros/s/AKfycbz4HJjnDDcxHyLIhDblMJzAJIFf7V39-sOoKvJkFGL6YMBIjqRN5Xzt3buglh9gJnAx6w/exec';
+var BUILD = '77d6d293eb43'; // build.py stamps this page's version; version.txt beside it on the site names the newest
 var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 var WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -695,10 +696,23 @@ function run(action, data) {
       return r;
     });
 }
+// A newer page on the site loads itself: refreshing and coming back fetch only numbers, and iOS can keep an old page
+// open for days. Never mid-form, and once in 10 minutes per version, so a cached old copy can't loop the reload.
+function update() {
+  fetch('version.txt?t=' + Date.now(), {cache: 'no-store'}).then(function (r) { return r.ok ? r.text() : ''; }).then(function (v) {
+    var tried = null;
+    v = v.trim();
+    try { tried = JSON.parse(sessionStorage.getItem('lts-upd') || 'null'); } catch (e) {}
+    if (!/^\w+$/.test(v) || v === BUILD || OVERLAYS.some(function (id) { return !$(id).hidden; }) || (tried && tried.v === v && Date.now() - tried.at < 600000)) return;
+    try { sessionStorage.setItem('lts-upd', JSON.stringify({v: v, at: Date.now()})); } catch (e) {}
+    fetch(location.href.split('#')[0], {cache: 'reload'}).then(function () { location.reload(); }, function () {}); // past the cache first
+  }, function () {});
+}
 // A save's reply can come back before an older load's: the store with the higher revision wins.
 function newer(st) { return !S.d || !S.d.store || (st.rev || 0) >= (S.d.store.rev || 0); }
 function load() {
   if (S.loading || !S.key) return;
+  update();
   S.loading = true; stamp();
   var key = S.key;
   run('load').then(function (r) {
@@ -813,6 +827,7 @@ function drawOverview() {
   // A planned line says what actually went out and came back this month, and whether the net has passed the plan.
   var total = function (list, ln) { return list.filter(function (x) { return x.line === ln; }).reduce(function (s, x) { return s + x.amount; }, 0); };
   var later = total(v.spends, 'next'); // card spends after a statement: next month's
+  var carried = v.spends.reduce(function (a, s) { return a + (s.counted && s.date.slice(0, 7) !== v.month ? s.amount : 0); }, 0); // last month's on this bill
   var line = function (ln, plan, sent, back) {
     var o = total(v.spends, ln), b = total(v.credits, ln), net = o - b;
     var moved = o || b ? [o ? inr(o) + ' ' + sent : '', b ? inr(b) + ' ' + back : ''].filter(Boolean).join(', ') : 'Nothing yet';
@@ -823,7 +838,8 @@ function drawOverview() {
     row({name: 'To Maa', detail: esc(line('maa', r.maaPlan, 'sent', 'came back')), fig: '− ' + inr(r.maa), act: 'seg:all'}) +
     row({name: 'Invested', detail: esc(line('invest', r.investPlan, 'invested', 'taken out')), fig: '− ' + inr(r.invest), act: 'seg:all'}) +
     row({name: 'EMIs and fixed costs', detail: v.emis.length + ' this month', fig: '− ' + inr(r.emis), act: 'tab:emis'}) +
-    row({name: 'Spent', detail: v.spends.filter(function (s) { return s.counted; }).length + ' spends so far' + (later ? ', plus ' + inr(later) + ' on ' + MONTHS[+addMonths(v.month, 1).slice(5, 7) - 1] + '\'s card bills' : ''),
+    row({name: 'Spent', detail: v.spends.filter(function (s) { return s.counted; }).length + ' spends so far' + (carried ? ', with ' + inr(carried) + ' from ' + MONTHS[+addMonths(v.month, -1).slice(5, 7) - 1] + ' on this month\'s card bills' : '')
+      + (later ? '; ' + inr(later) + ' spent since the statements counts in ' + MONTHS[+addMonths(v.month, 1).slice(5, 7) - 1] : ''),
       fig: '− ' + inr(r.spent), act: 'tab:spends'}) +
     (r.udharOut || r.udharIn ? row({name: 'Udhar', detail: esc([r.udharOut ? inr(r.udharOut) + ' given or paid back' : '', r.udharIn ? inr(r.udharIn) + ' borrowed or got back' : ''].filter(Boolean).join(', ')),
       fig: (r.udharOut >= r.udharIn ? '− ' : '+ ') + inr(Math.abs(r.udharOut - r.udharIn)), figCls: r.udharIn > r.udharOut ? 'in' : '', act: 'tab:udhar'}) : '') +
@@ -1122,7 +1138,8 @@ document.addEventListener('click', function (e) {
 function go(tab, seg) { S.tab = tab; if (seg) S.seg = seg; closeAll(); render(); window.scrollTo(0, 0); }
 
 // ---------- actions: a sheet of choices per row, full pages for adding and editing ----------
-function closeAll() { ['sheet', 'scrim', 'p-spend', 'p-emi', 'p-udhar', 'p-person', 'p-emiview'].forEach(function (id) { $(id).hidden = true; }); }
+var OVERLAYS = ['sheet', 'scrim', 'p-spend', 'p-emi', 'p-udhar', 'p-person', 'p-emiview'];
+function closeAll() { OVERLAYS.forEach(function (id) { $(id).hidden = true; }); }
 function sheet(title, acts) {
   closeAll();
   $('sheetActs').innerHTML = (title ? '<p class="what">' + esc(title) + '</p>' : '') + acts.map(function (a, i) {
