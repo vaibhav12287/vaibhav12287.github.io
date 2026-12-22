@@ -2,7 +2,7 @@
 // Pages come from the network and fall back to this device's copy when offline or slow (4 s). Every page is cached at
 // install, so a topic opens offline even if it was never opened online. Only "thali-v-" caches are ever deleted: the
 // site's other apps keep theirs.
-var CACHE = "thali-v-8792fba4d914", EXT = "thali-ext", FILES = ["./", "manifest.json", "icon-192.png"];
+var CACHE = "thali-v-47c54660de14", EXT = "thali-ext", FILES = ["./", "manifest.json", "icon-192.png"];
 
 self.addEventListener("install", function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) {
