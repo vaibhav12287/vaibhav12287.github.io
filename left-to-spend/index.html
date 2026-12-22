@@ -351,7 +351,7 @@ input::-webkit-inner-spin-button,input::-webkit-outer-spin-button{-webkit-appear
 
 <script>
 var EXEC = 'https://script.google.com/macros/s/AKfycbz4HJjnDDcxHyLIhDblMJzAJIFf7V39-sOoKvJkFGL6YMBIjqRN5Xzt3buglh9gJnAx6w/exec';
-var BUILD = '69e2300d91d9'; // build.py stamps this page's version; version.txt beside it on the site names the newest
+var BUILD = '0b5b3dc2ae2c'; // build.py stamps this page's version; version.txt beside it on the site names the newest
 var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 var WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -462,7 +462,8 @@ function calcSpends(alerts, manual, emis, skips, jarvis, month, udhar) {
     .map(function (r) {
       // What he typed himself is his call; rows Jarvis made from an SMS or a statement are bank data and take the rules
       // like a bank mail (an Anthropic charge by SMS is the Claude subscription already in fixed costs, 6 Dec).
-      var rule = (r.hand && !jarvisRow(r)) || k.kept.has(r.id) ? null : RULES.filter(function (x) { return x[0].test(r.name); })[0];
+      // A mail the server couldn't read is named by its subject, not a payee, so no rule fits it: it counts till he checks it.
+      var rule = (r.hand && !jarvisRow(r)) || k.kept.has(r.id) || /^Alert to check:/.test(r.name) ? null : RULES.filter(function (x) { return x[0].test(r.name); })[0];
       var line = moved.has(r.id) ? 'emi' : k.skipped.has(r.id) ? 'skipped' : rule ? rule[2] : 'spend';
       var b = billed(r, line, moved.has(r.id) ? 'moved to EMI' : k.skipped.has(r.id) ? 'left out by you' : rule ? rule[1] : '', month);
       return b && {id: r.id, ref: String(r.ref || ''), date: r.date, time: String(r.time), name: String(r.name), card: String(r.card || ''), amount: Number(r.amount), line: b[0], counted: b[0] === 'spend', why: b[1], hand: !!r.hand};
