@@ -351,7 +351,7 @@ input::-webkit-inner-spin-button,input::-webkit-outer-spin-button{-webkit-appear
 
 <script>
 var EXEC = 'https://script.google.com/macros/s/AKfycbz4HJjnDDcxHyLIhDblMJzAJIFf7V39-sOoKvJkFGL6YMBIjqRN5Xzt3buglh9gJnAx6w/exec';
-var BUILD = '77d6d293eb43'; // build.py stamps this page's version; version.txt beside it on the site names the newest
+var BUILD = '69e2300d91d9'; // build.py stamps this page's version; version.txt beside it on the site names the newest
 var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 var WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -443,7 +443,8 @@ function billMonth(r) {
 }
 // Spending moves to its bill's month: one dated this month but billed next goes on the 'next' line, shown and not
 // counted. One he left out shows in both months, so the choice can be undone from either. Every other line (the
-// rules, EMI) keeps its date's month, and so does money in: a refund lowers the bill already out (RBI's rule).
+// rules, EMI) keeps its date's month, and so does money in: a refund lowers the bill already out (RBI's rule). A
+// refund read from a statement (st-) carries the purchase's date, so it goes on that statement's bill (calcCredits).
 function billed(r, line, why, month) {
   var cal = String(r.date).slice(0, 7), bill = line === 'spend' || line === 'skipped' ? billMonth(r) : cal;
   if (cal !== month && bill !== month) return null;
@@ -476,11 +477,11 @@ function calcCredits(credits, manual, skips, month, udhar) {
   var k = sets(skips);
   return credits.concat(own(manual, handIn, credits)
     .map(function (m) { return Object.assign({}, m, {card: m.card || 'Added by hand', time: m.date + 'T06:30:00Z', hand: true}); }))
-    .filter(function (r) { return String(r.date).slice(0, 7) === month && Number(r.amount) > 0; })
+    .filter(function (r) { return (/^st-/.test(r.id) ? billMonth(r) : String(r.date).slice(0, 7)) === month && Number(r.amount) > 0; })
     .map(function (r) {
       var rule = (r.hand && !jarvisRow(r)) || k.kept.has(r.id) ? null : IN_RULES.filter(function (x) { return x[0].test(r.name); })[0];
       var line = k.skipped.has(r.id) ? 'skipped' : rule ? rule[2] : 'in';
-      var why = k.skipped.has(r.id) ? 'left out by you' : rule ? rule[1] : /^Credit to check/.test(r.name) ? 'sender not named: check it' : '';
+      var why = k.skipped.has(r.id) ? 'left out by you' : rule ? rule[1] : /^Credit to check/.test(r.name) ? 'sender not named: check it' : String(r.date).slice(0, 7) !== month ? 'on this month\'s bill' : '';
       return {id: r.id, ref: String(r.ref || ''), date: r.date, time: String(r.time), name: String(r.name), card: String(r.card || ''), amount: Number(r.amount), line: line, counted: line === 'in', why: why, came: true, hand: !!r.hand};
     })
     .reduce(function (out, r) { return out.concat(withUdhar(r, tagsOf(udhar), {in: true, skipped: true})); }, [])
