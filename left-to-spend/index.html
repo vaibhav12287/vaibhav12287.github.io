@@ -351,7 +351,7 @@ input::-webkit-inner-spin-button,input::-webkit-outer-spin-button{-webkit-appear
 
 <script>
 var EXEC = 'https://script.google.com/macros/s/AKfycbz4HJjnDDcxHyLIhDblMJzAJIFf7V39-sOoKvJkFGL6YMBIjqRN5Xzt3buglh9gJnAx6w/exec';
-var BUILD = '0b5b3dc2ae2c'; // build.py stamps this page's version; version.txt beside it on the site names the newest
+var BUILD = '5995f1104fef'; // build.py stamps this page's version; version.txt beside it on the site names the newest
 var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 var WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -428,10 +428,11 @@ function own(manual, keep, mail) {
 }
 // Each credit card's statement day, from its statements and AmEx's statement mail (Dec 2026). His rule (18 Dec): a
 // card spend made after its statement is on next month's bill, which next month's pay settles, so it counts next
-// month. A spend on the statement day itself already lands on the next bill (Axis 2938's of 15 Nov did). Tata Neu
-// HDFC 0802 and DCB Niyo close on the 1st, so they bill a calendar month and aren't here; nor is any bank account.
-var STATEMENT_DAY = [['Axis', '2938', 15], ['Axis', '2157', 22], ['Axis', '2188', 22], ['ICICI', '4003', 20],
-  ['HDFC', '0171', 20], ['SBI', '9770', 23], ['HSBC', '4937', 11], ['AmEx', '1005', 23]];
+// month. A spend on the statement day itself already lands on the next bill (Axis 2938's of 15 Nov did), except on the
+// RuPay cards marked true: a UPI spend posts at once (2188's of 22 Oct and 0171's of 20 Dec are on that day's bill).
+// Tata Neu HDFC 0802 and DCB Niyo close on the 1st, so they bill a calendar month and aren't here; nor is a bank account.
+var STATEMENT_DAY = [['Axis', '2938', 15], ['Axis', '2157', 22], ['Axis', '2188', 22, true], ['ICICI', '4003', 20],
+  ['HDFC', '0171', 20, true], ['SBI', '9770', 23], ['HSBC', '4937', 11], ['AmEx', '1005', 23]];
 // The month whose bill a row is on. The card is found by its label's last digits (2-3 digits by their tail: SBI
 // statements print "70" for 9770), or, with no digits, by a label that is only the bank's name (the hand form's AmEx).
 function billMonth(r) {
@@ -439,7 +440,13 @@ function billMonth(r) {
   var hit = STATEMENT_DAY.filter(function (c) { return tail.length >= 2 ? c[1].slice(-tail.length) === tail : label.toLowerCase() === c[0].toLowerCase(); });
   if (hit.length !== 1) return ym;
   var last = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).getUTCDate();
-  return +String(r.date).slice(8, 10) >= Math.min(hit[0][2], last) ? addMonths(ym, 1) : ym;
+  return +String(r.date).slice(8, 10) >= Math.min(hit[0][2], last) + (hit[0][3] ? 1 : 0) ? addMonths(ym, 1) : ym;
+}
+// Months from a card EMI's own date to the bill it is on: 1 when it is dated after its card's statement day, else 0. One
+// on the day itself is on the bill that closes (SBI's of the 23rd, Oct to Dec). Its name carries the card: "Axis …2157".
+function emiLag(e) {
+  var card = /…(\d{4})/.exec(e.name), hit = card && STATEMENT_DAY.filter(function (c) { return c[1] === card[1]; })[0];
+  return hit && Number(e.day) > hit[2] ? 1 : 0;
 }
 // Spending moves to its bill's month: one dated this month but billed next goes on the 'next' line, shown and not
 // counted. One he left out shows in both months, so the choice can be undone from either. Every other line (the
@@ -542,17 +549,18 @@ function calcUdhar(people, udhar, splitwise) {
   return {people: list, owedToYou: list.reduce(function (s, x) { return s + Math.max(0, x.net); }, 0),
     youOwe: list.reduce(function (s, x) { return s + Math.max(0, -x.net); }, 0), splitwiseAt: splitwise ? splitwise.at : ''};
 }
-// EMIs whose first month is on or before this month and last month on or after it. A saved EMI gives way to Jarvis's
-// schedule for the same loan, or for the same purchase (its txn).
+// EMIs whose first month is on or before this month and last month on or after it, each in the month its bill is on
+// (emiLag). A saved EMI gives way to Jarvis's schedule for the same loan, or for the same purchase (its txn).
 function calcEmis(emis, jarvis, month) {
   var span = function (a, b) { return (+b.slice(0, 4) - +a.slice(0, 4)) * 12 + (+b.slice(5, 7) - +a.slice(5, 7)); };
   var loans = new Set(jarvis.map(function (j) { return j.loan; })), txns = new Set(jarvis.map(function (j) { return j.txn; }).filter(Boolean));
+  var dated = function (e) { return addMonths(month, -emiLag(e)); }; // the month of the instalment on this month's bill
   return emis
-    .filter(function (e) { return e.removed !== true && !(e.loan && loans.has(e.loan)) && !(e.txn && txns.has(e.txn)) && String(e.from) <= month && (!e.to || String(e.to) >= month); })
+    .filter(function (e) { return e.removed !== true && !(e.loan && loans.has(e.loan)) && !(e.txn && txns.has(e.txn)) && String(e.from) <= dated(e) && (!e.to || String(e.to) >= dated(e)); })
     .map(function (e) { return {id: e.id, name: String(e.name), monthly: Number(e.monthly) || 0, day: Number(e.day) || null, starts: String(e.from || ''), ends: e.to || '', estimate: e.estimate === true, saved: true,
-      nth: e.to ? span(String(e.from), month) + 1 : 0, of: e.to ? span(String(e.from), e.to) + 1 : 0}; }) // a row runs from its first EMI to its last
-    .concat(jarvis.filter(function (j) { return j.month === month; })
-      .map(function (j) { return {id: j.id, name: j.name, monthly: j.monthly, day: j.day, ends: j.last, estimate: false, saved: false}; }))
+      lag: emiLag(e), nth: e.to ? span(String(e.from), dated(e)) + 1 : 0, of: e.to ? span(String(e.from), e.to) + 1 : 0}; }) // a row runs from its first EMI to its last
+    .concat(jarvis.filter(function (j) { return j.month === dated(j); })
+      .map(function (j) { return {id: j.id, name: j.name, monthly: j.monthly, day: j.day, lag: emiLag(j), ends: j.last, estimate: false, saved: false}; }))
     .sort(function (a, b) { return b.monthly - a.monthly; });
 }
 // The month starts from salary. Maa's line and the investment line take their plan (₹80,000 and ₹40,000) until more
@@ -881,7 +889,7 @@ function drawSpends() {
     $('spendFoot').textContent = S.seg === 'in'
       ? 'Every credit counts: money in is added back, money from Maa or from investments counts on their lines. Your own transfers, salary and card bill payments coming back stay out. Card refunds and cash send no alert, so add those with Add.'
       : 'Every debit counts: spending here, money to Maa, investments and EMI payments on their own lines. Greyed rows are card bill payments and your own transfers, which would count the same money twice, or ones you left out. ' +
-        'A card spend from the card\'s statement day on is on next month\'s bill, so it counts next month: greyed here, counted there.';
+        'A card spend after the card\'s statement is on next month\'s bill, so it counts next month: greyed here, counted there.';
   }
   $('spendBody').innerHTML = body;
 }
@@ -909,7 +917,7 @@ function drawEmis() {
   var item = function (e) {
     // A row that is one month's instalment (its name says which, "EMI 1 of 3") is due once; the rest repeat to their last month.
     var bits = e.ends && e.starts === e.ends ? 'Due ' + (e.day ? 'on ' + e.day + ' ' : 'in ') + monthYear(e.ends)
-      : [e.of > 1 ? 'EMI ' + e.nth + ' of ' + e.of : '', e.day ? 'due on the ' + ordinal(e.day) : '', e.ends ? 'last in ' + monthYear(e.ends) : ''].filter(Boolean).join(', ');
+      : [e.of > 1 ? 'EMI ' + e.nth + ' of ' + e.of : '', e.day ? 'due on the ' + ordinal(e.day) + (e.lag ? ' of the month before' : '') : '', e.ends ? 'last in ' + monthYear(e.ends) : ''].filter(Boolean).join(', ');
     return row({name: esc(e.name) + (e.estimate ? '<span class="chip">' + (e.monthly ? 'estimate' : 'amount needed') + '</span>' : ''), detail: esc(bits.charAt(0).toUpperCase() + bits.slice(1)), fig: inr(e.monthly, true), act: e.saved ? 'emiview:' + e.id : ''});
   };
   $('emiBody').innerHTML =
@@ -1281,7 +1289,7 @@ function drawEmiView() {
   var by = function (x) { return x.card + (x.ref ? ', ref ' + x.ref : ''); };
   $('emiViewTitle').textContent = doc.to ? 'EMI' : 'Fixed cost';
   var top = row({name: esc(doc.name), fig: inr(doc.monthly, true), cls: 'total'}) +
-    (doc.to ? row({name: now ? 'EMI ' + now.nth + ' of ' + now.of + ' this month' : (doc.to < snapMonth() ? 'Finished' : 'Not started'),
+    (doc.to ? row({name: now ? 'EMI ' + now.nth + ' of ' + now.of + ' this month' : (doc.to < snapMonth() ? 'Finished' : doc.from > snapMonth() ? 'Not started' : 'Starts on next month\'s bill'),
       detail: esc((doc.day ? 'Due on the ' + ordinal(doc.day) + ', ' : '') + 'from ' + monthYear(doc.from) + ' to ' + monthYear(doc.to))})
       : row({name: 'Every month', detail: esc((doc.day ? 'Due on the ' + ordinal(doc.day) + ', ' : '') + 'since ' + monthYear(doc.from))})) +
     (ref ? row({name: 'EMI reference', detail: esc(ref[1].toUpperCase() + ' ' + ref[2])}) : '') +
