@@ -351,7 +351,7 @@ input::-webkit-inner-spin-button,input::-webkit-outer-spin-button{-webkit-appear
 
 <script>
 var EXEC = 'https://script.google.com/macros/s/AKfycbz4HJjnDDcxHyLIhDblMJzAJIFf7V39-sOoKvJkFGL6YMBIjqRN5Xzt3buglh9gJnAx6w/exec';
-var BUILD = '5995f1104fef'; // build.py stamps this page's version; version.txt beside it on the site names the newest
+var BUILD = '5e0d90a13c9f'; // build.py stamps this page's version; version.txt beside it on the site names the newest
 var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 var WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -400,6 +400,7 @@ var IN_RULES = [
   [/\bCRED\b|BILLDESK|AMERICAN EXPRESS|\bAMEX\b|BOBCARD|SBI ?CARD|CREDIT ?CARD|CARD ?BILL|SCAPIA|FEDERAL BANK/i, 'a card bill payment coming back', 'internal'],
   [/GROWW|GULLAK|MIRAE|ZERODHA|INDIAN CLEARING|MUTUAL FUND/i, 'from investments, in the investment line', 'invest']
 ];
+var squash = function (x) { return String(x).toUpperCase().replace(/[^A-Z0-9]+/g, ''); }; // a payee's name without spaces or marks
 function sets(skips) {
   return {skipped: new Set(skips.filter(function (s) { return s.skip === true; }).map(function (s) { return s.id; })),
     kept: new Set(skips.filter(function (s) { return s.skip === false; }).map(function (s) { return s.id; }))};
@@ -463,6 +464,9 @@ function calcSpends(alerts, manual, emis, skips, jarvis, month, udhar) {
   var moved = new Set(emis.filter(function (e) { return e.txn && e.removed !== true; }).map(function (e) { return e.txn; })
     .concat(jarvis.map(function (j) { return j.txn; }).filter(Boolean)));
   var k = sets(skips);
+  // A payment that carries a saved EMI's own words ("Its payments are named") is that EMI's, up to the month after its last.
+  var named = [].concat.apply([], emis.filter(function (e) { return e.removed !== true && e.match && String(e.from) <= month && (!e.to || addMonths(String(e.to), 1) >= month); })
+    .map(function (e) { return String(e.match).split('|').map(squash).filter(Boolean); }));
   return alerts.concat(own(manual, handOut, alerts)
     .map(function (m) { return Object.assign({}, m, {card: m.card || 'Added by hand', time: m.date + 'T06:30:00Z', hand: true}); }))
     .filter(function (r) { return Number(r.amount) > 0; })
@@ -470,7 +474,8 @@ function calcSpends(alerts, manual, emis, skips, jarvis, month, udhar) {
       // What he typed himself is his call; rows Jarvis made from an SMS or a statement are bank data and take the rules
       // like a bank mail (an Anthropic charge by SMS is the Claude subscription already in fixed costs, 6 Dec).
       // A mail the server couldn't read is named by its subject, not a payee, so no rule fits it: it counts till he checks it.
-      var rule = (r.hand && !jarvisRow(r)) || k.kept.has(r.id) || /^Alert to check:/.test(r.name) ? null : RULES.filter(function (x) { return x[0].test(r.name); })[0];
+      var rule = (r.hand && !jarvisRow(r)) || k.kept.has(r.id) || /^Alert to check:/.test(r.name) ? null : RULES.filter(function (x) { return x[0].test(r.name); })[0] ||
+        (named.some(function (w) { return squash(r.name).indexOf(w) >= 0; }) ? ['', 'in EMIs and fixed costs', 'emi'] : null);
       var line = moved.has(r.id) ? 'emi' : k.skipped.has(r.id) ? 'skipped' : rule ? rule[2] : 'spend';
       var b = billed(r, line, moved.has(r.id) ? 'moved to EMI' : k.skipped.has(r.id) ? 'left out by you' : rule ? rule[1] : '', month);
       return b && {id: r.id, ref: String(r.ref || ''), date: r.date, time: String(r.time), name: String(r.name), card: String(r.card || ''), amount: Number(r.amount), line: b[0], counted: b[0] === 'spend', why: b[1], hand: !!r.hand};
@@ -483,13 +488,19 @@ function calcSpends(alerts, manual, emis, skips, jarvis, month, udhar) {
 // Money that came in this month (bank credits and what he added by hand), each counted or not, with the reason.
 function calcCredits(credits, manual, skips, month, udhar) {
   var k = sets(skips);
+  // A refund of a purchase he left out is no income: same amount, not before it, and the same shop (the cancelled dishwasher, 31 Dec).
+  var undone = function (r) {
+    return skips.some(function (s) { return s.skip === true && Number(s.amount) === Number(r.amount) && s.date && String(s.date) <= String(r.date) &&
+      String(r.name).toLowerCase().indexOf(String(s.name).toLowerCase().split(' ')[0]) >= 0; });
+  };
   return credits.concat(own(manual, handIn, credits)
     .map(function (m) { return Object.assign({}, m, {card: m.card || 'Added by hand', time: m.date + 'T06:30:00Z', hand: true}); }))
     .filter(function (r) { return (/^st-/.test(r.id) ? billMonth(r) : String(r.date).slice(0, 7)) === month && Number(r.amount) > 0; })
     .map(function (r) {
       var rule = (r.hand && !jarvisRow(r)) || k.kept.has(r.id) ? null : IN_RULES.filter(function (x) { return x[0].test(r.name); })[0];
-      var line = k.skipped.has(r.id) ? 'skipped' : rule ? rule[2] : 'in';
-      var why = k.skipped.has(r.id) ? 'left out by you' : rule ? rule[1] : /^Credit to check/.test(r.name) ? 'sender not named: check it' : String(r.date).slice(0, 7) !== month ? 'on this month\'s bill' : '';
+      var back = !k.skipped.has(r.id) && !k.kept.has(r.id) && undone(r);
+      var line = k.skipped.has(r.id) || back ? 'skipped' : rule ? rule[2] : 'in';
+      var why = back ? 'refund of a purchase left out by you' : k.skipped.has(r.id) ? 'left out by you' : rule ? rule[1] : /^Credit to check/.test(r.name) ? 'sender not named: check it' : String(r.date).slice(0, 7) !== month ? 'on this month\'s bill' : '';
       return {id: r.id, ref: String(r.ref || ''), date: r.date, time: String(r.time), name: String(r.name), card: String(r.card || ''), amount: Number(r.amount), line: line, counted: line === 'in', why: why, came: true, hand: !!r.hand};
     })
     .reduce(function (out, r) { return out.concat(withUdhar(r, tagsOf(udhar), {in: true, skipped: true})); }, [])
@@ -655,7 +666,6 @@ function calcCards(spends) {
 // the payment seen for it, and every payment whose bank name holds one of its words ("ADITYA BIRLA" finds
 // ADITYABIRLACAPITAL). A payment belongs to the month whose due date is up to 20 days after it or 7 days before it.
 function calcEmiHistory(doc, alerts, month) {
-  var squash = function (x) { return String(x).toUpperCase().replace(/[^A-Z0-9]+/g, ''); };
   var words = String(doc.match || '').split('|').map(squash).filter(Boolean), seen = {};
   var all = alerts.filter(function (a) { if (!a || seen[a.id]) return false; seen[a.id] = true; return true; });
   var bought = doc.txn ? all.filter(function (a) { return a.id === doc.txn; })[0] || null : null;
