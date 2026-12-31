@@ -247,7 +247,7 @@ input::-webkit-inner-spin-button,input::-webkit-outer-spin-button{-webkit-appear
   <section id="v-emis" hidden>
     <div class="section" id="emiBody"></div>
     <div class="section"><button type="button" class="btn wide" id="addEmi">Add an EMI or fixed cost</button></div>
-    <p class="foot">A card's EMI is paid when you pay that card's bill, the others when their payment shows in your bank mail. A paid one still counts in the month, because the money has left this month's salary. Rows from a bank's EMI letter come from Jarvis and can't be edited here; tap any other row to see or change it.</p>
+    <p class="foot">Nothing to mark here: a card's EMI closes by itself when you pay that card's bill, the others when their payment shows in your bank mail. A paid one still counts in the month, because the money has left this month's salary. Rows from a bank's EMI letter come from Jarvis and can't be edited here; tap any other row to see or change it.</p>
   </section>
 
   <!-- Udhar -->
@@ -351,7 +351,7 @@ input::-webkit-inner-spin-button,input::-webkit-outer-spin-button{-webkit-appear
 
 <script>
 var EXEC = 'https://script.google.com/macros/s/AKfycbz4HJjnDDcxHyLIhDblMJzAJIFf7V39-sOoKvJkFGL6YMBIjqRN5Xzt3buglh9gJnAx6w/exec';
-var BUILD = 'e95a726a2fed'; // build.py stamps this page's version; version.txt beside it on the site names the newest
+var BUILD = '8c3f8be96e26'; // build.py stamps this page's version; version.txt beside it on the site names the newest
 var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 var WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -427,6 +427,10 @@ function own(manual, keep, mail) {
     return true;
   });
 }
+// Every payment the app has seen: the bank mails, and the SMS and statement rows no mail has.
+function seen(alerts, manual) { return alerts.concat(own(manual, handOut, alerts).filter(jarvisRow)); }
+// The name sms-watch.py gives a card's own "payment received" SMS: it closes that card's EMIs and is never listed as a spend.
+var BILL_SMS = 'Credit card bill paid';
 // Each credit card's statement day, from its statements and AmEx's statement mail (Dec 2026). His rule (18 Dec): a
 // card spend made after its statement is on next month's bill, which next month's pay settles, so it counts next
 // month. A spend on the statement day itself already lands on the next bill (Axis 2938's of 15 Nov did), except on the
@@ -434,14 +438,19 @@ function own(manual, keep, mail) {
 // Tata Neu HDFC 0802 and DCB Niyo close on the 1st, so they bill a calendar month and aren't here; nor is a bank account.
 var STATEMENT_DAY = [['Axis', '2938', 15], ['Axis', '2157', 22], ['Axis', '2188', 22, true], ['ICICI', '4003', 20],
   ['HDFC', '0171', 20, true], ['SBI', '9770', 23], ['HSBC', '4937', 11], ['AmEx', '1005', 23]];
-// The month whose bill a row is on. The card is found by its label's last digits (2-3 digits by their tail: SBI
-// statements print "70" for 9770), or, with no digits, by a label that is only the bank's name (the hand form's AmEx).
-function billMonth(r) {
-  var ym = String(r.date).slice(0, 7), label = String(r.card || '').trim(), tail = label.replace(/\D/g, '').slice(-4);
+// The card a row's label names: by its last digits (2-3 digits by their tail: SBI statements print "70" for 9770), or,
+// with no digits, by a label that is only the bank's name (the hand form's AmEx).
+function labelCard(card) {
+  var label = String(card || '').trim(), tail = label.replace(/\D/g, '').slice(-4);
   var hit = STATEMENT_DAY.filter(function (c) { return tail.length >= 2 ? c[1].slice(-tail.length) === tail : label.toLowerCase() === c[0].toLowerCase(); });
-  if (hit.length !== 1) return ym;
+  return hit.length === 1 ? hit[0] : null;
+}
+// The month whose bill a row is on.
+function billMonth(r) {
+  var ym = String(r.date).slice(0, 7), card = labelCard(r.card);
+  if (!card) return ym;
   var last = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).getUTCDate();
-  return +String(r.date).slice(8, 10) >= Math.min(hit[0][2], last) + (hit[0][3] ? 1 : 0) ? addMonths(ym, 1) : ym;
+  return +String(r.date).slice(8, 10) >= Math.min(card[2], last) + (card[3] ? 1 : 0) ? addMonths(ym, 1) : ym;
 }
 // The card an EMI's name carries ("Axis …2157"), as its STATEMENT_DAY entry.
 function cardOf(name) {
@@ -454,14 +463,17 @@ function emiLag(e) {
   var hit = cardOf(e.name);
   return hit && Number(e.day) > hit[2] ? 1 : 0;
 }
-// Card bills he paid, by card: CRED's mails (the server's pays), and AmEx and SBI paid straight from the bank, whose
-// alert names them. HDFC's alert for a CRED payment says only "CRED Club", not which card.
+// Card bills he paid, by card, however he paid: CRED's mails (the server's pays), the card's own SMS, and AmEx and SBI
+// paid straight from the bank, whose alert names them (for a CRED payment it says only "CRED Club"). The same amount to
+// the same card within 4 days is one payment told twice.
 var BILL_NAMES = [[/AMERICAN EXPRESS|\bAMEX\b/i, '1005'], [/SBI ?CARD/i, '9770']];
-function billPays(alerts, pays) {
-  return (pays || []).concat(alerts.map(function (a) {
-    var hit = BILL_NAMES.filter(function (b) { return b[0].test(a.name); })[0];
-    return hit && {card: hit[1], date: a.date, amount: a.amount};
-  }).filter(Boolean));
+function billPays(all, pays) {
+  return (pays || []).concat(all.map(function (a) {
+    var sms = a.name === BILL_SMS && labelCard(a.card), hit = BILL_NAMES.filter(function (b) { return b[0].test(a.name); })[0];
+    return (sms || hit) && {card: sms ? sms[1] : hit[1], date: a.date, amount: Number(a.amount)};
+  }).filter(Boolean)).filter(function (p, i, list) {
+    return !list.slice(0, i).some(function (q) { return q.card === p.card && Math.abs(q.amount - p.amount) < 1 && Math.abs(Date.parse(q.date) - Date.parse(p.date)) <= 4 * 86400000; });
+  });
 }
 // How a card's bill of month ym was paid: what went to the card from that statement to the next, if it covers `need`.
 // ponytail: checked per EMI, not per bill; the minimum due already holds every EMI in full, so a paid bill pays them all.
@@ -488,7 +500,7 @@ function calcSpends(alerts, manual, emis, skips, jarvis, month, udhar) {
   // A payment that carries a saved EMI's own words ("Its payments are named") is that EMI's, up to the month after its last.
   var named = [].concat.apply([], emis.filter(function (e) { return e.removed !== true && e.match && String(e.from) <= month && (!e.to || addMonths(String(e.to), 1) >= month); })
     .map(function (e) { return String(e.match).split('|').map(squash).filter(Boolean); }));
-  return alerts.concat(own(manual, handOut, alerts)
+  return alerts.concat(own(manual, handOut, alerts).filter(function (m) { return m.name !== BILL_SMS; })
     .map(function (m) { return Object.assign({}, m, {card: m.card || 'Added by hand', time: m.date + 'T06:30:00Z', hand: true}); }))
     .filter(function (r) { return Number(r.amount) > 0; })
     .map(function (r) {
@@ -683,14 +695,20 @@ function calcCards(spends) {
   spends.filter(function (s) { return s.counted; }).forEach(function (s) { m[s.card] = (m[s.card] || 0) + s.amount; });
   return Object.keys(m).map(function (k) { return {name: k, amount: m[k]}; }).sort(function (a, b) { return b.amount - a.amount; });
 }
+// The words an EMI's payments carry: his own ("Its payments are named"), else the payee its name shares with the EMI
+// rules, so a new Snapmint row closes by itself. A card's EMI has none: the card's bill pays it.
+function payWords(doc) {
+  var rule = doc.match || (doc.to && cardOf(doc.name)) ? '' : RULES.filter(function (x) { return x[2] === 'emi'; }).map(function (x) { return (x[0].exec(doc.name) || [])[0]; }).filter(Boolean)[0];
+  return String(doc.match || rule || '').split('|').filter(squash);
+}
 // One EMI or fixed cost's story: the purchase it came from (its txn), each month from its first EMI to its last with
 // the payment seen for it, and every payment whose bank name holds one of its words ("ADITYA BIRLA" finds
 // ADITYABIRLACAPITAL). A payment belongs to the month whose due date is up to 20 days after it or 7 days before it, and
 // one can cover several rows (two loans at one lender): the exact amount first, else one that is at least the EMI.
 // A payment he counts as spending himself (a down payment) is no EMI's. A card's EMI is paid with the card's bill.
 function calcEmiHistory(doc, alerts, month, pays, skips) {
-  var words = String(doc.match || '').split('|').map(squash).filter(Boolean), seen = {}, kept = sets(skips || []).kept, card = cardOf(doc.name), need = Number(doc.monthly) || 0;
-  var all = alerts.filter(function (a) { if (!a || seen[a.id]) return false; seen[a.id] = true; return true; });
+  var words = payWords(doc).map(squash), ids = {}, kept = sets(skips || []).kept, card = cardOf(doc.name), need = Number(doc.monthly) || 0;
+  var all = alerts.filter(function (a) { if (!a || ids[a.id]) return false; ids[a.id] = true; return true; });
   var bought = doc.txn ? all.filter(function (a) { return a.id === doc.txn; })[0] || null : null;
   var paid = all.filter(function (a) { return a.id !== doc.txn && !kept.has(a.id) && words.some(function (w) { return squash(a.name).indexOf(w) >= 0; }); })
     .sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
@@ -714,15 +732,17 @@ function calcEmiHistory(doc, alerts, month, pays, skips) {
 // card's bill. The month's total doesn't change: a paid EMI has still left the month's salary. After them, last month's
 // rows whose card bill is still open (`late`): they stay here until it is paid.
 function calcDue(st, jarvis, alerts, pays, month) {
+  alerts = seen(alerts, st.spends);
   pays = billPays(alerts, pays);
   var rows = function (ym) {
     return calcEmis(st.emis, jarvis, ym).map(function (e) {
       var m = addMonths(ym, -e.lag), doc = st.emis.filter(function (d) { return d.id === e.id; })[0] || {name: e.name, monthly: e.monthly, day: e.day, from: m, to: m};
       var h = calcEmiHistory(doc, alerts, ym, pays, st.skips), card = cardOf(e.name);
+      e = Object.assign({}, e, {auto: !!(e.ends && card) || payWords(doc).length > 0}); // false: nothing says which payment is its own
       var at = function (x) { var hit = h.months.filter(function (y) { return y.ym === x; })[0]; return hit ? hit.paid : null; };
       if (e.ends) return Object.assign({}, e, {paid: at(m), next: at(addMonths(m, 1)), onBill: !!card});
       var c = h.payments.filter(function (p) { return String(p.date).slice(0, 7) === ym; })[0];
-      card = c && cardOf('…' + String(c.card).slice(-4));
+      card = c && labelCard(c.card);
       return Object.assign({}, e, {charged: c || null, paid: card ? billPaid(pays, card, billMonth(c), c.amount) : c || null, onBill: !!card});
     });
   };
@@ -972,7 +992,7 @@ function drawEmis() {
   var monthName = function (n) { return MONTHS[+addMonths(v.month, n).slice(5, 7) - 1]; };
   var item = function (e) {
     var state = e.paid ? 'paid ' + dayLabel(e.paid.date) + (e.paid.bill ? ' with the ' + e.paid.bill + ' bill' : '') + (e.next ? ' and ' + monthName(1) + '\'s on ' + dayLabel(e.next.date) : '')
-      : e.late ? 'its card bill isn\'t paid yet' : e.charged ? 'charged ' + dayLabel(e.charged.date) + ' on ' + e.charged.card + ', that bill isn\'t paid yet' : '';
+      : e.late ? 'its card bill isn\'t paid yet' : e.charged ? 'charged ' + dayLabel(e.charged.date) + ' on ' + e.charged.card + ', that bill isn\'t paid yet' : e.auto === false ? 'tap, then Edit, and name its payee so it closes by itself' : '';
     // A row that is one month's instalment (its name says which, "EMI 1 of 3") is due once; the rest repeat to their last month.
     var bits = [state].concat(e.ends && e.starts === e.ends ? (e.paid ? '' : 'due ' + (e.day ? 'on ' + e.day + ' ' : 'in ') + monthYear(e.ends))
       : [e.of > 1 ? 'EMI ' + e.nth + ' of ' + e.of : '', e.day && !e.paid ? 'due on the ' + ordinal(e.day) + (e.lag ? ' of the month before' : '') : '',
@@ -1341,7 +1361,7 @@ function openEmiView(id) {
 function drawEmiView() {
   var doc = S.d.store.emis.filter(function (x) { return x.id === S.emiView; })[0];
   if (!doc) return;
-  var all = function (k) { return Object.keys(S.hist).reduce(function (a, m) { return a.concat(S.hist[m][k] || []); }, S.d[k] || []); }, alerts = all('alerts');
+  var all = function (k) { return Object.keys(S.hist).reduce(function (a, m) { return a.concat(S.hist[m][k] || []); }, S.d[k] || []); }, alerts = seen(all('alerts'), S.d.store.spends), words = payWords(doc);
   var h = calcEmiHistory(doc, alerts, snapMonth(), billPays(alerts, all('pays')), S.d.store.skips), now = calcEmis([doc], [], snapMonth())[0];
   var ref = /^(axis|icici|sbi|hdfc)-(\d+)$/.exec(doc.loan || '');
   var when = function (d) { return dayLabel(d) + ' ' + String(d).slice(0, 4); };
@@ -1357,7 +1377,7 @@ function drawEmiView() {
   var list = doc.to ? h.months.map(function (x) {
     var big = x.paid && x.paid.amount > doc.monthly * 1.1; // one payment for more than this EMI: a card's bill, two EMIs together
     var state = x.paid ? 'Paid ' + when(x.paid.date) + (x.paid.bill ? ' with the ' + x.paid.bill + ' bill' : ' from ' + by(x.paid)) + (big ? ', part of ' + inr(x.paid.amount, true) : '')
-      : x.state === 'past' ? (doc.match ? 'No payment seen in your mail' : doc.loan ? 'Billed on the card' : 'Past')
+      : x.state === 'past' ? (words.length ? 'No payment seen in your mail' : cardOf(doc.name) ? 'Billed on the card' : 'Past')
       : x.state === 'now' ? (x.due ? 'Due ' + when(x.due) : 'Due this month') : (x.due ? 'Upcoming, due ' + when(x.due) : 'Upcoming');
     return row({name: 'EMI ' + x.n + ' of ' + h.months.length + ', ' + esc(monthYear(x.ym)), detail: esc(state), fig: inr(x.paid && !big ? x.paid.amount : doc.monthly, true)});
   }).join('') : h.payments.map(function (x) {
@@ -1368,8 +1388,8 @@ function drawEmiView() {
   }).join('') + '</div>' : '';
   $('emiViewBody').innerHTML = '<div class="panel">' + top + '</div>' +
     '<div class="section-head" style="margin-top:18px"><h2>' + (doc.to ? 'Its EMIs' : 'Payments') + '</h2></div><div class="panel">' +
-    (list || '<p class="empty">No payment seen in your mail yet' + (doc.match ? '' : ': tap Edit and say what its payments are named') + '.</p>') + '</div>' + other +
-    '<p class="foot">' + esc(doc.match ? 'Payments are found in your bank mails of the last 6 months by the names ' + doc.match.split('|').map(function (w) { return w.trim(); }).join(', ') + '.'
+    (list || '<p class="empty">No payment seen in your mail yet' + (words.length ? '' : ': tap Edit and say what its payments are named') + '.</p>') + '</div>' + other +
+    '<p class="foot">' + esc(words.length ? 'Payments are found in your bank mails of the last 6 months by the names ' + words.map(function (w) { return w.trim(); }).join(', ') + '.'
       : cardOf(doc.name) ? 'A card\'s EMI is on the card\'s bill, so it is paid when you pay that bill.' : 'Tap Edit and add the name its payments carry, to see them here.') + '</p>';
 }
 $('emiViewEdit').onclick = function () { var doc = S.d.store.emis.filter(function (x) { return x.id === S.emiView; })[0]; if (doc) openEmi('edit', doc); };
