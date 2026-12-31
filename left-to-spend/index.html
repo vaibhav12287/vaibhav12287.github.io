@@ -351,7 +351,7 @@ input::-webkit-inner-spin-button,input::-webkit-outer-spin-button{-webkit-appear
 
 <script>
 var EXEC = 'https://script.google.com/macros/s/AKfycbz4HJjnDDcxHyLIhDblMJzAJIFf7V39-sOoKvJkFGL6YMBIjqRN5Xzt3buglh9gJnAx6w/exec';
-var BUILD = '8c3f8be96e26'; // build.py stamps this page's version; version.txt beside it on the site names the newest
+var BUILD = 'a3a80ee3f7e2'; // build.py stamps this page's version; version.txt beside it on the site names the newest
 var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 var WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -409,6 +409,8 @@ var handOut = function (m) { return m.removed !== true && m.dir !== 'in'; };
 var handIn = function (m) { return m.removed !== true && m.dir === 'in'; };
 // A row Jarvis added from an SMS (id sms-...) or a statement (st-...) steps aside when the same payment is already
 // here from a bank mail, or a statement row when an SMS row has it: same amount, dates within `days`, same card digits.
+// So does a shop's own refund SMS (no card digits) when the card's SMS tells the same money. Only refunds: a FASTag SMS
+// has no digits either, and its ₹80 is not another shop's ₹80.
 function twin(r, list, days) {
   var d4 = String(r.card || '').replace(/\D/g, '').slice(-4);
   return list.some(function (a) {
@@ -420,9 +422,9 @@ function twin(r, list, days) {
 }
 var jarvisRow = function (r) { return /^(sms|st)-/.test(r.id); };
 function own(manual, keep, mail) {
-  var rows = manual.filter(keep), sms = rows.filter(function (m) { return /^sms-/.test(m.id); });
+  var rows = manual.filter(keep), sms = rows.filter(function (m) { return /^sms-/.test(m.id); }), digits = function (m) { return /\d{2}/.test(m.card || ''); };
   return rows.filter(function (m) {
-    if (/^sms-/.test(m.id)) return !twin(m, mail, 2);
+    if (/^sms-/.test(m.id)) return !twin(m, mail, 2) && (m.dir !== 'in' || digits(m) || !twin(m, sms.filter(digits), 4));
     if (/^st-/.test(m.id)) return !twin(m, mail, 4) && !twin(m, sms, 4);
     return true;
   });
