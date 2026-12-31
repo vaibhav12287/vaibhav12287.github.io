@@ -351,7 +351,7 @@ input::-webkit-inner-spin-button,input::-webkit-outer-spin-button{-webkit-appear
 
 <script>
 var EXEC = 'https://script.google.com/macros/s/AKfycbz4HJjnDDcxHyLIhDblMJzAJIFf7V39-sOoKvJkFGL6YMBIjqRN5Xzt3buglh9gJnAx6w/exec';
-var BUILD = 'a3a80ee3f7e2'; // build.py stamps this page's version; version.txt beside it on the site names the newest
+var BUILD = '42c4ba2d3d79'; // build.py stamps this page's version; version.txt beside it on the site names the newest
 var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 var WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -499,9 +499,10 @@ function calcSpends(alerts, manual, emis, skips, jarvis, month, udhar) {
   var moved = new Set(emis.filter(function (e) { return e.txn && e.removed !== true; }).map(function (e) { return e.txn; })
     .concat(jarvis.map(function (j) { return j.txn; }).filter(Boolean)));
   var k = sets(skips);
-  // A payment that carries a saved EMI's own words ("Its payments are named") is that EMI's, up to the month after its last.
-  var named = [].concat.apply([], emis.filter(function (e) { return e.removed !== true && e.match && String(e.from) <= month && (!e.to || addMonths(String(e.to), 1) >= month); })
-    .map(function (e) { return String(e.match).split('|').map(squash).filter(Boolean); }));
+  // A payment that carries a saved EMI's own words ("Its payments are named") is that EMI's, up to the month after its last,
+  // and is told by its name when the amount is that EMI's: the bank calls Moneyview's "ADITYABIRLACAPITAL".
+  var named = emis.filter(function (e) { return e.removed !== true && e.match && String(e.from) <= month && (!e.to || addMonths(String(e.to), 1) >= month); });
+  var emisOf = function (r) { return named.filter(function (e) { return String(e.match).split('|').map(squash).filter(Boolean).some(function (w) { return squash(r.name).indexOf(w) >= 0; }); }); };
   return alerts.concat(own(manual, handOut, alerts).filter(function (m) { return m.name !== BILL_SMS; })
     .map(function (m) { return Object.assign({}, m, {card: m.card || 'Added by hand', time: m.date + 'T06:30:00Z', hand: true}); }))
     .filter(function (r) { return Number(r.amount) > 0; })
@@ -510,7 +511,9 @@ function calcSpends(alerts, manual, emis, skips, jarvis, month, udhar) {
       // like a bank mail (an Anthropic charge by SMS is the Claude subscription already in fixed costs, 6 Dec).
       // A mail the server couldn't read is named by its subject, not a payee, so no rule fits it: it counts till he checks it.
       var rule = (r.hand && !jarvisRow(r)) || k.kept.has(r.id) || /^Alert to check:/.test(r.name) ? null : RULES.filter(function (x) { return x[0].test(r.name); })[0] ||
-        (named.some(function (w) { return squash(r.name).indexOf(w) >= 0; }) ? ['', 'in EMIs and fixed costs', 'emi'] : null);
+        (emisOf(r).length ? ['', 'in EMIs and fixed costs', 'emi'] : null);
+      var whose = rule && rule[2] === 'emi' ? emisOf(r).filter(function (e) { return Math.abs(Number(r.amount) - e.monthly) <= e.monthly * 0.1; }) : [];
+      if (whose.length === 1) rule = ['', whose[0].name + ', in EMIs and fixed costs', 'emi'];
       var line = moved.has(r.id) ? 'emi' : k.skipped.has(r.id) ? 'skipped' : rule ? rule[2] : 'spend';
       var b = billed(r, line, moved.has(r.id) ? 'moved to EMI' : k.skipped.has(r.id) ? 'left out by you' : rule ? rule[1] : '', month);
       return b && {id: r.id, ref: String(r.ref || ''), date: r.date, time: String(r.time), name: String(r.name), card: String(r.card || ''), amount: Number(r.amount), line: b[0], counted: b[0] === 'spend', why: b[1], hand: !!r.hand};
