@@ -351,7 +351,7 @@ input::-webkit-inner-spin-button,input::-webkit-outer-spin-button{-webkit-appear
 
 <script>
 var EXEC = 'https://script.google.com/macros/s/AKfycbz4HJjnDDcxHyLIhDblMJzAJIFf7V39-sOoKvJkFGL6YMBIjqRN5Xzt3buglh9gJnAx6w/exec';
-var BUILD = '42c4ba2d3d79'; // build.py stamps this page's version; version.txt beside it on the site names the newest
+var BUILD = '874390a249a1'; // build.py stamps this page's version; version.txt beside it on the site names the newest
 var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 var WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -381,13 +381,14 @@ function short(n) { // axis ticks, Indian style: ₹800, ₹6K, ₹1.2L
 }
 
 // <calc> The month's sums. His rule (2026-12-06): "Count each and every transaction ... Debit, credit." Every debit
-// and credit lands on one line: spending; Maa's line (her ₹80,000); the investment line (₹40,000); EMIs and fixed
+// and credit lands on one line: spending; Maa's line (her ₹80,000); the investment line (his SIPs and whatever else goes in); EMIs and fixed
 // costs; or, for the few that would count the same rupee twice, an internal move: card bill payments (the card spends
 // they pay are already counted), his own transfers, and salary (the month's starting figure).
+var INVEST = /GROWW|GULLAK|MIRAE|ZERODHA|INDIAN CLEARING|MUTUAL FUND/i;
 var RULES = [
   [/\bCRED\b|BILLDESK|AMERICAN EXPRESS|\bAMEX\b|BOBCARD|SBI ?CARD|CREDIT ?CARD|SCAPIA|FEDERAL BANK/i, 'card bill payment, its spends already counted', 'internal'],
   [/MEENAKSHI/i, 'to Maa, in her line', 'maa'],
-  [/GROWW|GULLAK|MIRAE|ZERODHA|INDIAN CLEARING|MUTUAL FUND/i, 'invested, in the investment line', 'invest'],
+  [INVEST, 'invested, in the investment line', 'invest'],
   [/ADITYA ?BIRLA|MONEYVIEW|WHIZDM|SNAPMINT/i, 'EMI, in EMIs and fixed costs', 'emi'],
   [/OPENAI|CHATGPT|ANTHROPIC|CLAUDE\.AI/i, 'subscription, in EMIs and fixed costs', 'emi'],
   [/ASHISH/i, "Ashish's card, in EMIs and fixed costs", 'emi'],
@@ -398,7 +399,7 @@ var IN_RULES = [
   [/\bVAIBHAV\b/i, 'from your own account', 'internal'],
   [/SALARY|PAYROLL|SAL CREDIT/i, 'salary, the month\'s starting figure', 'internal'],
   [/\bCRED\b|BILLDESK|AMERICAN EXPRESS|\bAMEX\b|BOBCARD|SBI ?CARD|CREDIT ?CARD|CARD ?BILL|SCAPIA|FEDERAL BANK/i, 'a card bill payment coming back', 'internal'],
-  [/GROWW|GULLAK|MIRAE|ZERODHA|INDIAN CLEARING|MUTUAL FUND/i, 'from investments, in the investment line', 'invest']
+  [INVEST, 'from investments, in the investment line', 'invest']
 ];
 var squash = function (x) { return String(x).toUpperCase().replace(/[^A-Z0-9]+/g, ''); }; // a payee's name without spaces or marks
 function sets(skips) {
@@ -605,28 +606,52 @@ function calcEmis(emis, jarvis, month) {
   var loans = new Set(jarvis.map(function (j) { return j.loan; })), txns = new Set(jarvis.map(function (j) { return j.txn; }).filter(Boolean));
   var dated = function (e) { return addMonths(month, -emiLag(e)); }; // the month of the instalment on this month's bill
   return emis
-    .filter(function (e) { return e.removed !== true && !(e.loan && loans.has(e.loan)) && !(e.txn && txns.has(e.txn)) && String(e.from) <= dated(e) && (!e.to || String(e.to) >= dated(e)); })
+    .filter(function (e) { return e.removed !== true && !isSip(e) && !(e.loan && loans.has(e.loan)) && !(e.txn && txns.has(e.txn)) && String(e.from) <= dated(e) && (!e.to || String(e.to) >= dated(e)); })
     .map(function (e) { return {id: e.id, name: String(e.name), monthly: Number(e.monthly) || 0, day: Number(e.day) || null, starts: String(e.from || ''), ends: e.to || '', estimate: e.estimate === true, saved: true,
       lag: emiLag(e), nth: e.to ? span(String(e.from), dated(e)) + 1 : 0, of: e.to ? span(String(e.from), e.to) + 1 : 0}; }) // a row runs from its first EMI to its last
     .concat(jarvis.filter(function (j) { return j.month === dated(j); })
       .map(function (j) { return {id: j.id, name: j.name, monthly: j.monthly, day: j.day, lag: emiLag(j), ends: j.last, estimate: false, saved: false}; }))
     .sort(function (a, b) { return b.monthly - a.monthly; });
 }
-// The month starts from salary. Maa's line and the investment line take their plan (₹80,000 and ₹40,000) until more
-// than that has actually gone, net of what came back; then the actual. EMIs and fixed costs and spending come off,
-// and money in goes back on.
-function calcMonth(emisNow, spends, credits, now) {
-  var salary = 230000, maaPlan = 80000, investPlan = 40000;
+// His monthly investments (2 Jan): a SIP is a saved row whose payments carry an investment name ("GROWW"). Each takes its own debit of
+// the month, rows he didn't mark skipped first. Without one it counts until the end of the day after its day (all 13 Groww debits since
+// September came on the day itself), then it is skipped: Groww sends no mail for a skip. `or`: two alike and one debit, so the bank
+// doesn't say which of them went. ponytail: in a past month's view one of the 30th or 31st with no debit stays due; he has none.
+function isSip(e) { return INVEST.test(e.match || ''); }
+function calcSips(emis, skips, spends, month, now) {
+  var said = sets(skips), used = {};
+  var rows = emis.filter(function (e) { return e.removed !== true && isSip(e) && String(e.from) <= month && (!e.to || String(e.to) >= month); })
+    .map(function (e) { return {id: e.id + '.' + month, sip: e.id, name: String(e.name), monthly: Number(e.monthly) || 0, due: e.day ? month + '-' + ('0' + e.day).slice(-2) : '', words: payWords(e).map(squash)}; })
+    .sort(function (a, b) { return a.due.localeCompare(b.due) || b.monthly - a.monthly; });
+  rows.slice().sort(function (a, b) { return said.skipped.has(a.id) - said.skipped.has(b.id); }).forEach(function (r) {
+    r.paid = spends.filter(function (s) {
+      return s.line === 'invest' && !used[s.id] && Math.abs(s.amount - r.monthly) <= 1 && r.words.some(function (w) { return squash(s.name).indexOf(w) >= 0; });
+    }).pop() || null; // the oldest: spends run newest first
+    if (r.paid) used[r.paid.id] = true;
+    r.state = r.paid ? 'done' : said.skipped.has(r.id) || (!said.kept.has(r.id) && r.due && now.getUTCDate() > +r.due.slice(8) + 1) ? 'skipped' : 'due';
+  });
+  rows.forEach(function (r) {
+    var twin = r.paid && rows.filter(function (o) { return !o.paid && !said.skipped.has(o.id) && o.monthly === r.monthly && String(o.words) === String(r.words); })[0];
+    if (twin) r.or = twin.name;
+  });
+  return rows;
+}
+// The month starts from salary. Maa's line takes its plan (₹80,000) until more than that has actually gone, net of what came
+// back; the investment line is what went in, less what came back, and the SIPs still to go. EMIs and fixed costs and spending
+// come off, and money in goes back on.
+function calcMonth(emisNow, spends, credits, now, sips) {
+  var salary = 230000, maaPlan = 80000;
   var sum = function (list) { return Math.round(list.reduce(function (s, r) { return s + (r.monthly !== undefined ? r.monthly : r.amount); }, 0)); };
   var on = function (list, line) { return list.filter(function (r) { return r.line === line; }); };
   var maaNet = sum(on(spends, 'maa')) - sum(on(credits, 'maa')), investNet = sum(on(spends, 'invest')) - sum(on(credits, 'invest'));
-  var maa = Math.max(maaPlan, maaNet), invest = Math.max(investPlan, investNet), budget = salary - maa - invest;
+  var sipsDue = sum((sips || []).filter(function (s) { return s.state === 'due'; }));
+  var maa = Math.max(maaPlan, maaNet), invest = investNet + sipsDue, budget = salary - maa - invest;
   var emis = sum(emisNow), spent = sum(on(spends, 'spend')), received = sum(on(credits, 'in'));
   var udharOut = sum(on(spends, 'udhar')), udharIn = sum(on(credits, 'udhar'));
   var borrowed = sum(on(credits, 'udhar').filter(function (r) { return r.ukind === 'borrowed'; }));
   var last = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate();
   var daysLeft = last - now.getUTCDate() + 1, left = budget - emis - spent + received - udharOut + udharIn;
-  return {month: now.toISOString().slice(0, 7), salary: salary, maaPlan: maaPlan, investPlan: investPlan, maaNet: maaNet, investNet: investNet,
+  return {month: now.toISOString().slice(0, 7), salary: salary, maaPlan: maaPlan, sipsDue: sipsDue, maaNet: maaNet, investNet: investNet,
     maa: maa, invest: invest, budget: budget, emis: emis, spent: spent, received: received, udharOut: udharOut, udharIn: udharIn, borrowed: borrowed, left: left,
     days_left: daysLeft, per_day: left > 0 ? Math.floor(left / daysLeft) : 0};
 }
@@ -715,7 +740,7 @@ function calcEmiHistory(doc, alerts, month, pays, skips) {
   var words = payWords(doc).map(squash), ids = {}, kept = sets(skips || []).kept, card = cardOf(doc.name), need = Number(doc.monthly) || 0;
   var all = alerts.filter(function (a) { if (!a || ids[a.id]) return false; ids[a.id] = true; return true; });
   var bought = doc.txn ? all.filter(function (a) { return a.id === doc.txn; })[0] || null : null;
-  var paid = all.filter(function (a) { return a.id !== doc.txn && !kept.has(a.id) && words.some(function (w) { return squash(a.name).indexOf(w) >= 0; }); })
+  var paid = all.filter(function (a) { return a.id !== doc.txn && !kept.has(a.id) && (!isSip(doc) || Math.abs(a.amount - need) <= 1) && words.some(function (w) { return squash(a.name).indexOf(w) >= 0; }); })
     .sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
   var used = {}, months = [], day = 86400000;
   for (var m = String(doc.from), k = 1; doc.to && m <= doc.to; m = addMonths(m, 1), k++) {
@@ -876,9 +901,9 @@ function compute() {
   var prev = S.hist[addMonths(month, -1)] || {alerts: [], credits: []}; // its card spends after a statement are on this month's bills
   var spends = calcSpends(d.alerts.concat(prev.alerts), st.spends, st.emis, st.skips, d.jarvis, month, st.udhar);
   var credits = calcCredits(d.credits || [], st.spends, st.skips, month, st.udhar);
-  var emisNow = calcEmis(st.emis, d.jarvis, month);
+  var emisNow = calcEmis(st.emis, d.jarvis, month), sips = calcSips(st.emis, st.skips, spends, month, now);
   var due = prev.pays ? calcDue(st, d.jarvis, d.alerts.concat(prev.alerts), (d.pays || []).concat(prev.pays), month) : null; // null until last month is in
-  return {month: month, now: now, spends: spends, credits: credits, emis: emisNow, due: due, open: due && due.filter(function (e) { return !e.paid; }), m: calcMonth(emisNow, spends, credits, now), flow: calcFlow(spends, credits, month), shops: calcShops(spends),
+  return {month: month, now: now, spends: spends, credits: credits, emis: emisNow, due: due, open: due && due.filter(function (e) { return !e.paid; }), m: calcMonth(emisNow, spends, credits, now, sips), sips: sips, flow: calcFlow(spends, credits, month), shops: calcShops(spends),
     udhar: calcUdhar(st.people, st.udhar, st.splitwise)};
 }
 function render() {
@@ -922,10 +947,12 @@ function drawOverview() {
     var moved = o || b ? [o ? inr(o) + ' ' + sent : '', b ? inr(b) + ' ' + back : ''].filter(Boolean).join(', ') : 'Nothing yet';
     return moved + (net > plan ? ': ' + inr(net - plan) + ' over the ' + inr(plan) + ' plan' : ', ' + inr(plan) + ' planned');
   };
+  var put = total(v.spends, 'invest'), took = total(v.credits, 'invest'), off = v.sips.filter(function (x) { return x.state === 'skipped'; }).length;
+  var invested = [put ? inr(put) + ' invested' : '', took ? inr(took) + ' taken out' : '', r.sipsDue ? inr(r.sipsDue) + ' still to go' : '', off ? off + (off > 1 ? ' SIPs' : ' SIP') + ' skipped' : ''].filter(Boolean).join(', ') || 'Nothing yet';
   $('sum').innerHTML =
     row({name: 'Salary', detail: 'The month starts here', fig: inr(r.salary)}) +
     row({name: 'To Maa', detail: esc(line('maa', r.maaPlan, 'sent', 'came back')), fig: '− ' + inr(r.maa), act: 'seg:all'}) +
-    row({name: 'Invested', detail: esc(line('invest', r.investPlan, 'invested', 'taken out')), fig: '− ' + inr(r.invest), act: 'seg:all'}) +
+    row({name: 'Invested', detail: esc(invested), fig: (r.invest < 0 ? '+ ' : '− ') + inr(Math.abs(r.invest)), act: v.sips.length ? 'sips:' : 'seg:all'}) +
     row({name: 'EMIs and fixed costs', detail: v.emis.length + ' this month' + (v.due ? v.open.length ? ', ' + inr(owed(v.open)) + ' still to pay' : ', all paid' : ''), fig: '− ' + inr(r.emis), act: 'tab:emis'}) +
     row({name: 'Spent', detail: v.spends.filter(function (s) { return s.counted; }).length + ' spends so far' + (carried ? ', with ' + inr(carried) + ' from ' + MONTHS[+addMonths(v.month, -1).slice(5, 7) - 1] + ' on this month\'s card bills' : '')
       + (later ? '; ' + inr(later) + ' spent since the statements counts in ' + MONTHS[+addMonths(v.month, 1).slice(5, 7) - 1] : ''),
@@ -999,18 +1026,27 @@ function drawEmis() {
     var state = e.paid ? 'paid ' + dayLabel(e.paid.date) + (e.paid.bill ? ' with the ' + e.paid.bill + ' bill' : '') + (e.next ? ' and ' + monthName(1) + '\'s on ' + dayLabel(e.next.date) : '')
       : e.late ? 'its card bill isn\'t paid yet' : e.charged ? 'charged ' + dayLabel(e.charged.date) + ' on ' + e.charged.card + ', that bill isn\'t paid yet' : e.auto === false ? 'tap, then Edit, and name its payee so it closes by itself' : '';
     // A row that is one month's instalment (its name says which, "EMI 1 of 3") is due once; the rest repeat to their last month.
+    // One charged after its card's bill closed is on the next month's bill: say both, or it looks a month too late (he asked, 2 Jan).
+    var own = addMonths(v.month, e.late ? -1 : 0), end = e.of && e.nth === e.of;
+    var when = !e.day || e.paid || (e.lag && e.charged) ? '' : e.lag ? 'charged ' + e.day + ' ' + MON[+addMonths(own, -e.lag).slice(5, 7) - 1] + ', on ' + MONTHS[+own.slice(5, 7) - 1] + '\'s card bill' : 'due on the ' + ordinal(e.day);
     var bits = [state].concat(e.ends && e.starts === e.ends ? (e.paid ? '' : 'due ' + (e.day ? 'on ' + e.day + ' ' : 'in ') + monthYear(e.ends))
-      : [e.of > 1 ? 'EMI ' + e.nth + ' of ' + e.of : '', e.day && !e.paid ? 'due on the ' + ordinal(e.day) + (e.lag ? ' of the month before' : '') : '',
-        e.ends ? (e.paid && e.of && e.nth === e.of ? 'finished' : 'last in ' + monthYear(e.ends)) : '']).filter(Boolean).join(', ');
+      : [e.of > 1 ? 'EMI ' + e.nth + ' of ' + e.of : '', when,
+        !e.ends ? '' : end && e.paid ? 'finished' : end && e.lag ? 'the last one' : (e.lag ? 'last charge in ' : 'last in ') + monthYear(e.ends)]).filter(Boolean).join(', ');
     return row({cls: e.paid ? 'later' : '', name: esc(e.name) + (e.estimate ? '<span class="chip">' + (e.monthly ? 'estimate' : 'amount needed') + '</span>' : ''), detail: esc(bits.charAt(0).toUpperCase() + bits.slice(1)), fig: inr(e.monthly, true), act: e.saved ? 'emiview:' + e.id : ''});
   };
-  var part = function (title, list) {
-    return list.length ? '<div class="section-head" style="margin-top:18px"><h2 style="font-size:15px;color:var(--ink2)">' + title + '</h2><span class="aside">' + inr(owed(list)) + '</span></div>' +
-      '<div class="panel">' + list.map(item).join('') + '</div>' : '';
+  // The SIPs stand on the investment line, so they are in none of this page's sums.
+  var sip = function (x) {
+    var text = x.paid ? 'Went out ' + dayLabel(x.paid.date) + (x.or ? ' (this one or ' + x.or + ', the bank doesn\'t say which)' : '') : x.state === 'skipped' ? 'Skipped this month' : x.due ? 'Due ' + dayLabel(x.due) : 'Due this month';
+    return row({off: x.state === 'skipped', cls: x.paid ? 'later' : '', name: esc(x.name), detail: esc(text), fig: inr(x.monthly, true), act: 'sip:' + x.id});
+  };
+  var part = function (title, list, draw) {
+    return list.length ? '<div class="section-head" style="margin-top:18px"><h2 style="font-size:15px;color:var(--ink2)">' + title + '</h2><span class="aside">' + inr(owed(list.filter(function (e) { return e.state !== 'skipped'; }))) + '</span></div>' +
+      '<div class="panel">' + list.map(draw || item).join('') + '</div>' : '';
   };
   $('emiBody').innerHTML = '<div class="section-head"><h2>' + (!v.due ? inr(owed(v.emis)) + ' this month' : open.length ? inr(owed(open)) + ' still to pay' : 'All paid this month') + '</h2></div>' +
     (v.due ? '<p class="foot">' + inr(owed(paid)) + ' of this month\'s ' + inr(owed(v.emis)) + ' is paid' + (late.length ? ', and ' + inr(owed(late)) + ' of ' + monthName(-1) + '\'s is still open' : '') + '.</p>' : '') +
-    (v.emis.length || late.length ? part('Still open from ' + monthName(-1), late) + part('EMIs', emi) + part('Fixed costs', fixed) + part('Paid', paid) : '<div class="panel"><p class="empty">No EMIs or fixed costs this month.</p></div>');
+    (v.emis.length || late.length ? part('Still open from ' + monthName(-1), late) + part('EMIs', emi) + part('Fixed costs', fixed) + part('Paid', paid) : '<div class="panel"><p class="empty">No EMIs or fixed costs this month.</p></div>') +
+    '<div id="sips">' + part('SIPs', v.sips, sip) + (v.sips.length ? '<p class="foot">A SIP with no debit by the end of the day after its date drops out as skipped. To take one out sooner, tap it.</p>' : '') + '</div>';
 }
 
 // ---------- charts: hand-drawn SVG, thin marks, hairline grid, a tooltip on each mark and a table twin ----------
@@ -1253,6 +1289,15 @@ function act(a) {
     if (doc) openEmi('edit', doc);
     return;
   }
+  if (kind === 'sips') { go('emis'); return $('sips').scrollIntoView({block: 'center'}); }
+  if (kind === 'sip') {
+    var x = S.view.sips.filter(function (q) { return q.id === id; })[0];
+    if (!x) return;
+    if (x.paid && !x.or) return openEmiView(x.sip);
+    S.picked = {id: x.id, name: x.name, amount: x.monthly, date: x.due || S.view.month + '-01'};
+    return sheet(x.name + ', ' + inr(x.monthly, true), [x.state === 'skipped' ? {label: 'Count it after all', run: function () { mark(false); }} : {label: 'I skipped it this month', run: function () { mark(true); }},
+      {label: 'Details', run: function () { openEmiView(x.sip); }}]);
+  }
   if (kind === 'person') return openPerson(id);
   if (kind === 'emiview') return openEmiView(id);
   if (kind === 'udhar') { var ue = (S.d.store.udhar || []).filter(function (x) { return x.id === id; })[0]; if (ue) openUdhar('edit', ue); return; }
@@ -1371,7 +1416,7 @@ function drawEmiView() {
   var ref = /^(axis|icici|sbi|hdfc)-(\d+)$/.exec(doc.loan || '');
   var when = function (d) { return dayLabel(d) + ' ' + String(d).slice(0, 4); };
   var by = function (x) { return x.card + (x.ref ? ', ref ' + x.ref : ''); };
-  $('emiViewTitle').textContent = doc.to ? 'EMI' : 'Fixed cost';
+  $('emiViewTitle').textContent = doc.to ? 'EMI' : isSip(doc) ? 'SIP' : 'Fixed cost';
   var top = row({name: esc(doc.name), fig: inr(doc.monthly, true), cls: 'total'}) +
     (doc.to ? row({name: now ? 'EMI ' + now.nth + ' of ' + now.of + ' this month' : (doc.to < snapMonth() ? 'Finished' : doc.from > snapMonth() ? 'Not started' : 'Starts on next month\'s bill'),
       detail: esc((doc.day ? 'Due on the ' + ordinal(doc.day) + ', ' : '') + 'from ' + monthYear(doc.from) + ' to ' + monthYear(doc.to))})
